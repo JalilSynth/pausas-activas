@@ -15,12 +15,14 @@ Minimízala: el tiempo restante se ve en la barra de tareas. Cerrarla apaga el c
 
 - **Entrenamiento del día:** sale en cada aviso hasta que lo hagas. **Empezar con guía** marca cada ejercicio con
   tiempo, sonido y cómo hacerlo; **Ya lo hice** lo registra sin guía; **Otro** lo cambia.
+- **Repeticiones:** la app sugiere una cantidad y tú corriges la que hiciste. Esa será la siguiente sugerencia de ese
+  ejercicio. Un 0 significa que no lo hiciste y no cambia nada.
 - **Pausa corta:** si no quieres ejercicios, **Solo caminé** también cuenta.
 - **En 5 min / cerrar el aviso:** lo pospone sin borrar el tiempo que llevas sentado.
 - **Reuniones:** si una app usa el micrófono, espera a que lo suelte. Si alguna lo tiene siempre abierto,
   apaga esa opción en Ajustes.
 - **Ausencias:** con la PC bloqueada (Win+L) o suspendida 5 minutos o más, vuelve a empezar.
-- **Historial:** `registro.csv`, en tu carpeta. Nada sale de tu PC.
+- **Historial:** `registro.csv` (pausas) y `repeticiones.csv` (cuántas hiciste), en tu carpeta. Nada sale de tu PC.
 
 ## Por qué 30 minutos
 No hay un límite oficial: la OMS dice que falta evidencia para fijar un umbral o una frecuencia de pausas, y pide
@@ -36,10 +38,11 @@ limitar el tiempo sentado y hacer fuerza 2 o más días por semana
 
 ## Los entrenamientos
 Cada uno lleva un ejercicio de cuádriceps, bíceps, glúteo y femoral, tríceps, espalda, pecho u hombro, y abdomen. La
-pierna lleva el triple de repeticiones que el brazo. Hay seis combinaciones y una con trote.
+pierna empieza con el triple de repeticiones que el brazo; después mandan las que anotes. Hay seis combinaciones y una con trote.
 
 La guía calcula el tiempo de cada serie según sus repeticiones, con 12 s para cambiar de ejercicio. Todos llevan una
-serie; la segunda se agrega mientras quepa en 15 minutos, empezando por cuádriceps, bíceps, tríceps y abdomen. Los
+serie; la segunda se agrega mientras quepa en 15 minutos, empezando por cuádriceps, bíceps, tríceps y abdomen. Si con tus
+números ni una serie de todo cabe, ese día quedan fuera pecho u hombro, luego espalda y luego glúteo. Los
 ejercicios y ritmos se editan en `entrenamientos.py`.
 
 El formato, el orden y las repeticiones son criterio propio, apoyado en:

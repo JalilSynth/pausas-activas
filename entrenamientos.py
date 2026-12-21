@@ -5,14 +5,15 @@ Para cambiar o agregar ejercicios, edita GRUPOS: cada entrenamiento toma uno de 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 NIVELES = ("intermedio", "avanzado")
 MAX_MINUTOS = 15
 CALENTAR_S, CAMBIO_S, TRABAJO_MINIMO_S = 60, 12, 30
 FACTOR_PIERNA = 3           # la pierna lleva el triple de repeticiones que el brazo
 SESIONES = 6
-TROTE_MAXIMO_S = 360
+TROTE_MINIMO_S, TROTE_MAXIMO_S = 120, 360
+MAX_REPS = 150
 
 
 @dataclass(frozen=True)
@@ -26,23 +27,45 @@ class Ejercicio:
     pierna: bool = False        # lleva FACTOR_PIERNA
     ritmo_s: float = 2.6        # segundos por repetición (estimación propia)
 
-    def texto(self, reps: int, mancuernas: bool, series: int = 1) -> str:
-        nombre = self.nombre + (" con mancuernas" if self.carga and mancuernas else "")
-        return (f"{nombre}: " + (f"{series} × " if series > 1 else "") + str(reps)
-                + (f" por {self.lado}" if self.por_lado else ""))
+    def nombre_con(self, mancuernas: bool) -> str:
+        return self.nombre + (" con mancuernas" if self.carga and mancuernas else "")
 
-    def reps(self, nivel: str, corta: bool = False) -> int:
-        """Repeticiones por serie, y por pierna o brazo si es por_lado."""
+    @property
+    def unidad(self) -> str:
+        return f"por {self.lado}" if self.por_lado else ""
+
+    def reps_iniciales(self, nivel: str, corta: bool) -> int:
+        """Punto de partida por serie (y por pierna o brazo), antes de saber cuántas haces tú."""
         intermedio, avanzado = (6, 10) if self.requiere == "barra" else (8, 10) if self.por_lado else (12, 15)
         base = avanzado if nivel == "avanzado" else intermedio
         if corta:
             base = base * 2 // 3
         return base * FACTOR_PIERNA if self.pierna else base
 
-    def segundos(self, nivel: str) -> int:
+    def segundos(self, reps: int) -> int:
         """Tiempo de una serie en la guía, redondeado hacia arriba a 5 s."""
-        total = self.reps(nivel) * (2 if self.por_lado else 1) * self.ritmo_s
+        total = reps * (2 if self.por_lado else 1) * self.ritmo_s
         return max(TRABAJO_MINIMO_S, math.ceil(total / 5) * 5)
+
+
+class Metas:
+    """Repeticiones sugeridas: las últimas que anotaste de cada ejercicio o, si no hay, las iniciales.
+
+    `marcas` va de (nombre mostrado, corta) a repeticiones. El entrenamiento y la pausa corta se corrigen por separado;
+    mientras uno no tenga marca, se calcula a partir del otro.
+    """
+
+    def __init__(self, nivel: str = "intermedio", marcas: dict[tuple[str, bool], int] | None = None):
+        self.nivel = nivel
+        self.marcas = marcas or {}
+
+    def reps(self, e: Ejercicio, nombre: str, corta: bool = False) -> int:
+        if (nombre, corta) in self.marcas:
+            return self.marcas[nombre, corta]
+        if (nombre, not corta) in self.marcas:
+            otra = self.marcas[nombre, not corta]
+            return min(MAX_REPS, max(1, round(otra * 2 / 3 if corta else otra * 3 / 2)))
+        return e.reps_iniciales(self.nivel, corta)
 
 
 _E = Ejercicio
@@ -105,18 +128,34 @@ GRUPOS_PAUSA = ("Cuádriceps", "Bíceps", "Tríceps", "Abdomen")
 
 
 @dataclass(frozen=True)
+class Paso:
+    """Un ejercicio ya elegido, con sus repeticiones sugeridas."""
+    grupo: str
+    nombre: str
+    reps: int
+    unidad: str                 # "por pierna", "por brazo", "por lado" o ""
+    clave: str
+    segundos: int
+    series: int = 1
+
+    @property
+    def texto(self) -> str:
+        return (f"{self.nombre}: " + (f"{self.series} × " if self.series > 1 else "") + str(self.reps)
+                + (f" {self.unidad}" if self.unidad else ""))
+
+
+@dataclass(frozen=True)
 class Fase:
     texto: str
     segundos: int
-    ejercicio: int | None = None    # posición en `Entrenamiento.ejercicios`
+    ejercicio: int | None = None    # posición en `Entrenamiento.pasos`
 
 
 @dataclass(frozen=True)
 class Entrenamiento:
     id: str
     nombre: str
-    ejercicios: tuple[str, ...]
-    claves: tuple[str, ...]
+    pasos: tuple[Paso, ...]
     fases: tuple[Fase, ...]
     previo: str = ""            # lo que va antes del circuito, si no es solo calentar
 
@@ -134,68 +173,75 @@ def _disponibles(grupo: str, barra: bool, mancuernas: bool) -> list[Ejercicio]:
     return [e for e in GRUPOS[grupo] if hay[e.requiere]]
 
 
-def _elegir(numero: int, grupos, barra: bool, mancuernas: bool) -> list[Ejercicio]:
-    listas = [_disponibles(g, barra, mancuernas) for g in grupos]
-    return [lista[numero % len(lista)] for lista in listas]
+def _elegir(numero: int, grupos, metas: Metas, barra: bool, mancuernas: bool, corta: bool = False) -> list[Paso]:
+    pasos = []
+    for grupo in grupos:
+        lista = _disponibles(grupo, barra, mancuernas)
+        e = lista[numero % len(lista)]
+        nombre = e.nombre_con(mancuernas)
+        reps = metas.reps(e, nombre, corta)
+        pasos.append(Paso(grupo, nombre, reps, e.unidad, e.clave, e.segundos(reps)))
+    return pasos
 
 
-def _series(elegidos: list[Ejercicio], nivel: str, disponible_s: int) -> list[int]:
-    """Una serie de cada ejercicio y una segunda, por orden de PRIORIDAD, de los que quepan en el tiempo."""
-    series = [1] * len(elegidos)
-    libre = disponible_s - _duracion(elegidos, nivel)
-    grupos = list(GRUPOS)
-    for grupo in PRIORIDAD:
-        i = grupos.index(grupo)
-        costo = elegidos[i].segundos(nivel) + CAMBIO_S
-        if costo <= libre:
-            series[i] = 2
-            libre -= costo
-    return series
+def _duracion(pasos: list[Paso]) -> int:
+    return sum(p.segundos + CAMBIO_S for p in pasos) - CAMBIO_S
 
 
-def _duracion(elegidos: list[Ejercicio], nivel: str) -> int:
-    return sum(e.segundos(nivel) + CAMBIO_S for e in elegidos) - CAMBIO_S
+def _recortar(pasos: list[Paso], limite_s: int) -> list[Paso]:
+    """Si con tus repeticiones una serie de todo ya no cabe, deja fuera los grupos de menor prioridad."""
+    pasos = list(pasos)
+    for grupo in reversed(PRIORIDAD):
+        if _duracion(pasos) <= limite_s or len(pasos) == 1:
+            break
+        pasos = [p for p in pasos if p.grupo != grupo]
+    return pasos
 
 
-def _circuito(elegidos: list[Ejercicio], series: list[int], nivel: str) -> list[Fase]:
-    orden = [(i, vuelta) for vuelta in (1, 2) for i in range(len(elegidos)) if series[i] >= vuelta]
+def _con_segunda_serie(pasos: list[Paso], limite_s: int) -> list[Paso]:
+    """Agrega una segunda serie, por orden de PRIORIDAD, a los que quepan en el tiempo."""
+    libre = limite_s - _duracion(pasos)
+    dobles = set()
+    for p in sorted(pasos, key=lambda p: PRIORIDAD.index(p.grupo)):
+        if p.segundos + CAMBIO_S <= libre:
+            dobles.add(p.grupo)
+            libre -= p.segundos + CAMBIO_S
+    return [replace(p, series=2) if p.grupo in dobles else p for p in pasos]
+
+
+def _circuito(pasos: list[Paso]) -> list[Fase]:
     fases = []
-    for i, vuelta in orden:
-        if fases:
-            fases.append(Fase("Cambia, sigue el marcado", CAMBIO_S, i))
-        fases.append(Fase(f"Serie {vuelta} de {series[i]}", elegidos[i].segundos(nivel), i))
+    for vuelta in (1, 2):
+        for i, p in enumerate(pasos):
+            if p.series < vuelta:
+                continue
+            if fases:
+                fases.append(Fase("Cambia, sigue el marcado", CAMBIO_S, i))
+            fases.append(Fase(f"Serie {vuelta} de {p.series}", p.segundos, i))
     return fases
 
 
-def catalogo(nivel: str, barra: bool, correr: bool, mancuernas: bool) -> list[Entrenamiento]:
-    """Entrenamientos en el orden en que rotan. Todos trabajan los siete grupos."""
-    maximo = MAX_MINUTOS * 60
+def catalogo(metas: Metas, barra: bool, correr: bool, mancuernas: bool) -> list[Entrenamiento]:
+    """Entrenamientos en el orden en que rotan. Todos trabajan los siete grupos mientras quepan en el tiempo."""
+    limite = MAX_MINUTOS * 60 - CALENTAR_S
     lista = []
-
-    def agregar(id_: str, nombre: str, elegidos: list[Ejercicio], series: list[int], inicio: list[Fase],
-                previo: str = "") -> None:
-        lista.append(Entrenamiento(
-            id_, nombre,
-            tuple(e.texto(e.reps(nivel), mancuernas, n) for e, n in zip(elegidos, series)),
-            tuple(e.clave for e in elegidos),
-            tuple(inicio + _circuito(elegidos, series, nivel)), previo))
-
     for n in range(SESIONES):
-        elegidos = _elegir(n, GRUPOS, barra, mancuernas)
-        agregar(f"completo_{n + 1}", f"Cuerpo completo {n + 1}", elegidos,
-                _series(elegidos, nivel, maximo - CALENTAR_S),
-                [Fase("Calienta: sentadillas y círculos de brazos", CALENTAR_S)])
+        pasos = _con_segunda_serie(_recortar(_elegir(n, GRUPOS, metas, barra, mancuernas), limite), limite)
+        lista.append(Entrenamiento(
+            f"completo_{n + 1}", f"Cuerpo completo {n + 1}", tuple(pasos),
+            (Fase("Calienta: sentadillas y círculos de brazos", CALENTAR_S), *_circuito(pasos))))
         if n == 2 and correr:
-            elegidos = _elegir(n + 3, GRUPOS, barra, mancuernas)
+            pasos = _recortar(_elegir(n + 3, GRUPOS, metas, barra, mancuernas), limite - TROTE_MINIMO_S)
             # El trote usa lo que deje libre una serie de cada ejercicio, en minutos cerrados.
-            trote = min(TROTE_MAXIMO_S, (maximo - CALENTAR_S - _duracion(elegidos, nivel)) // 60 * 60)
-            agregar("carrera", "Correr y cuerpo completo", elegidos, [1] * len(elegidos),
-                    [Fase("Camina rápido", CALENTAR_S), Fase("Trota suave y regresa", trote)],
-                    f"Primero: 1 min caminando y {trote // 60} min trotando")
+            trote = min(TROTE_MAXIMO_S, (limite - _duracion(pasos)) // 60 * 60)
+            lista.append(Entrenamiento(
+                "carrera", "Correr y cuerpo completo", tuple(pasos),
+                (Fase("Camina rápido", CALENTAR_S), Fase("Trota suave y regresa", trote), *_circuito(pasos)),
+                f"Primero: 1 min caminando y {trote // 60} min trotando"))
     return lista
 
 
-_ORDEN = [e.id for e in catalogo("intermedio", True, True, True)]
+_ORDEN = [e.id for e in catalogo(Metas(), True, True, True)]
 
 
 def siguiente(disponibles: list[Entrenamiento], ultimo_id: str | None) -> Entrenamiento:
@@ -211,6 +257,6 @@ def siguiente(disponibles: list[Entrenamiento], ultimo_id: str | None) -> Entren
     return disponibles[0]
 
 
-def pausa_corta(numero: int, nivel: str, barra: bool, mancuernas: bool) -> list[str]:
+def pausa_corta(numero: int, metas: Metas, barra: bool, mancuernas: bool) -> list[Paso]:
     """Una vuelta de pierna, bíceps, tríceps y abdomen, con menos repeticiones que en el entrenamiento."""
-    return [e.texto(e.reps(nivel, corta=True), mancuernas) for e in _elegir(numero, GRUPOS_PAUSA, barra, mancuernas)]
+    return _elegir(numero, GRUPOS_PAUSA, metas, barra, mancuernas, corta=True)

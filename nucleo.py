@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, fields
 from datetime import date, datetime
 from pathlib import Path
 
-from entrenamientos import NIVELES
+from entrenamientos import MAX_REPS, NIVELES, Paso
 
 AUSENCIA_S = 5 * 60         # equipo bloqueado o suspendido este tiempo = ya te levantaste
 
@@ -119,6 +119,23 @@ class Cronometro:
         self.limite_s = cfg.minutos_sentado * 60.0
 
 
+def _agregar_filas(ruta: Path, columnas: list[str], filas: list[list]) -> None:
+    nuevo = not ruta.exists() or ruta.stat().st_size == 0
+    with ruta.open("a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if nuevo:
+            w.writerow(columnas)
+        w.writerows(filas)
+
+
+def _leer_filas(ruta: Path) -> list[dict[str, str]]:
+    try:
+        with ruta.open(newline="", encoding="utf-8") as f:
+            return list(csv.DictReader(f))
+    except OSError:
+        return []
+
+
 class Registro:
     """Historial en CSV: una fila por pausa terminada."""
 
@@ -131,20 +148,12 @@ class Registro:
                 ahora: datetime | None = None) -> None:
         """`tipo` es "entrenamiento" o "corta"."""
         ahora = ahora or datetime.now()
-        nuevo = not self.ruta.exists() or self.ruta.stat().st_size == 0
-        with self.ruta.open("a", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            if nuevo:
-                w.writerow(self.COLUMNAS)
-            w.writerow([ahora.date().isoformat(), ahora.strftime("%H:%M"), tipo, round(sentado_s / 60),
-                        round(activo_s / 60), id_, detalle])
+        _agregar_filas(self.ruta, self.COLUMNAS, [[
+            ahora.date().isoformat(), ahora.strftime("%H:%M"), tipo, round(sentado_s / 60), round(activo_s / 60),
+            id_, detalle]])
 
     def _filas(self) -> list[dict[str, str]]:
-        try:
-            with self.ruta.open(newline="", encoding="utf-8") as f:
-                return list(csv.DictReader(f))
-        except OSError:
-            return []
+        return _leer_filas(self.ruta)
 
     def ultimo_entrenamiento(self) -> str | None:
         ids = [f.get("id") for f in self._filas() if f.get("tipo") == "entrenamiento"]
@@ -156,3 +165,27 @@ class Registro:
         filas = [f for f in self._filas() if f.get("fecha") == dia_iso]
         entrenos = [f.get("detalle") or "" for f in filas if f.get("tipo") == "entrenamiento"]
         return len(filas), entrenos[-1] if entrenos else None
+
+
+class Repeticiones:
+    """Lo que hiciste de cada ejercicio, en CSV. La última anotación es la siguiente sugerencia."""
+
+    COLUMNAS = ["fecha", "hora", "tipo", "ejercicio", "sugeridas", "hechas", "unidad"]
+
+    def __init__(self, ruta: Path):
+        self.ruta = ruta
+
+    def agregar(self, corta: bool, hechas: list[tuple[Paso, int]], ahora: datetime | None = None) -> None:
+        ahora = ahora or datetime.now()
+        _agregar_filas(self.ruta, self.COLUMNAS, [
+            [ahora.date().isoformat(), ahora.strftime("%H:%M"), "corta" if corta else "entrenamiento",
+             p.nombre, p.reps, n, p.unidad] for p, n in hechas])
+
+    def marcas(self) -> dict[tuple[str, bool], int]:
+        """Última cantidad por (ejercicio, corta). Un 0 es que no lo hiciste, y no cambia la sugerencia."""
+        marcas = {}
+        for f in _leer_filas(self.ruta):
+            hechas = f.get("hechas") or ""
+            if hechas.isdecimal() and 0 < int(hechas) <= MAX_REPS:
+                marcas[f.get("ejercicio") or "", f.get("tipo") == "corta"] = int(hechas)
+        return marcas

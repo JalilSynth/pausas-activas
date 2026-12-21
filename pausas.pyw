@@ -8,12 +8,13 @@ from pathlib import Path
 from tkinter import messagebox
 
 import sistema
-from entrenamientos import NIVELES, catalogo, pausa_corta, siguiente
-from nucleo import LIMITES, Config, Cronometro, Registro
+from entrenamientos import MAX_REPS, NIVELES, Metas, Paso, catalogo, pausa_corta, siguiente
+from nucleo import LIMITES, Config, Cronometro, Registro, Repeticiones
 
 CARPETA = Path(__file__).resolve().parent
 RUTA_CONFIG = CARPETA / "config.json"
 RUTA_REGISTRO = CARPETA / "registro.csv"
+RUTA_REPETICIONES = CARPETA / "repeticiones.csv"
 
 FONDO, PANEL, BORDE = "#14181d", "#1e242b", "#323b45"
 TEXTO, TENUE, ACENTO = "#eef1f4", "#9aa6b2", "#f2b33d"
@@ -40,10 +41,17 @@ def etiqueta(padre, texto="", tam=11, color=TEXTO, negrita=False, **kw):
                     font=(FUENTE, tam, "bold" if negrita else "normal"), **kw)
 
 
+def numero(padre, variable, minimo: int, maximo: int):
+    return tk.Spinbox(padre, from_=minimo, to=maximo, textvariable=variable, width=5, justify="center", font=(FUENTE, 12),
+                      bg=PANEL, fg=TEXTO, insertbackground=TEXTO, buttonbackground=BORDE, relief="flat",
+                      highlightthickness=1, highlightbackground=BORDE, highlightcolor=ACENTO)
+
+
 class VentanaPausa(tk.Toplevel):
     """Aviso siempre encima. No toma el teclado, para no comerse lo que estés escribiendo.
 
     Muestra el entrenamiento del día (con guía de tiempos al pulsar Empezar) o una pausa corta.
+    En ambos casos anotas cuántas repeticiones hiciste, y eso corrige la siguiente sugerencia.
     """
 
     def __init__(self, app: "App", entrenar: bool):
@@ -53,9 +61,12 @@ class VentanaPausa(tk.Toplevel):
         self.empezo: float | None = None        # cuándo arrancó la guía del entrenamiento
         self.fase = -1
         cfg = app.cfg
-        self.opciones = catalogo(cfg.nivel, cfg.barra, cfg.correr, cfg.mancuernas)
+        self.activo: float | None = None        # segundos de actividad, al terminar el entrenamiento
+        self.anotado: list[tuple[Paso, tk.StringVar]] = []
+        metas = Metas(cfg.nivel, app.repeticiones.marcas())
+        self.opciones = catalogo(metas, cfg.barra, cfg.correr, cfg.mancuernas)
         self.entreno = siguiente(self.opciones, app.registro.ultimo_entrenamiento()) if entrenar else None
-        self.corta = pausa_corta(app.registro.del_dia()[0], cfg.nivel, cfg.barra, cfg.mancuernas)
+        self.corta = pausa_corta(app.registro.del_dia()[0], metas, cfg.barra, cfg.mancuernas)
         self.title("Hora de levantarte")
         self.attributes("-topmost", True)
         self.resizable(False, False)
@@ -78,9 +89,9 @@ class VentanaPausa(tk.Toplevel):
         tk.Frame(self, bg=FONDO, width=ancho, height=1).pack()
 
         if self.entreno is None:
-            etiqueta(self, "Una vuelta, sin llegar al límite", 11, TENUE).pack(anchor="w", pady=(0, 6))
-            for texto in self.corta:
-                etiqueta(self, texto, 15, wraplength=ancho, justify="left").pack(anchor="w", pady=2)
+            etiqueta(self, "Una vuelta, sin llegar al límite. Si haces otra cantidad, corrígela.",
+                     11, TENUE).pack(anchor="w", pady=(0, 6))
+            self.campos(self.corta, 14)
             self.reloj = etiqueta(self, "", 11, TENUE)
             self.reloj.pack(anchor="w", pady=(12, 12))
             boton(self, "Hecho", self.terminar, principal=True).pack(fill="x")
@@ -88,12 +99,20 @@ class VentanaPausa(tk.Toplevel):
             self.tick()
             return
 
+        if self.activo is not None:
+            etiqueta(self, "¿Cuántas hiciste?", 18, ACENTO, True).pack(anchor="w")
+            etiqueta(self, "En cada serie. Lo que anotes será la próxima sugerencia; pon 0 si no lo hiciste.",
+                     11, TENUE, wraplength=ancho, justify="left").pack(anchor="w", pady=(0, 6))
+            self.campos(self.entreno.pasos, 13)
+            boton(self, "Guardar", self.guardar, principal=True).pack(fill="x", pady=(14, 0))
+            return
+
         e = self.entreno
         etiqueta(self, e.nombre, 18, ACENTO, True).pack(anchor="w")
         etiqueta(self, f"{e.minutos} min", 11, TENUE).pack(anchor="w", pady=(0, 6))
         if e.previo:
             etiqueta(self, e.previo, 13, wraplength=ancho, justify="left").pack(anchor="w", pady=1)
-        self.lineas = [etiqueta(self, texto, 13, wraplength=ancho, justify="left") for texto in e.ejercicios]
+        self.lineas = [etiqueta(self, p.texto, 13, wraplength=ancho, justify="left") for p in e.pasos]
         for linea in self.lineas:
             linea.pack(anchor="w", pady=1)
         self.clave = etiqueta(self, "Elige un peso que cueste al final, pero deja 1 a 3 repeticiones sin hacer. "
@@ -111,6 +130,24 @@ class VentanaPausa(tk.Toplevel):
             self.marcar_fase()
         self.tick()
 
+    def campos(self, pasos, tam: int) -> None:
+        """Un renglón por ejercicio con la cantidad sugerida ya puesta."""
+        marco = tk.Frame(self, bg=FONDO)
+        marco.pack(fill="x")
+        marco.columnconfigure(0, weight=1)
+        self.anotado = []
+        for i, p in enumerate(pasos):
+            v = tk.StringVar(value=str(p.reps))
+            etiqueta(marco, p.nombre, tam, wraplength=int(270 * self.app.escala), justify="left").grid(
+                row=i, column=0, sticky="w", pady=3)
+            numero(marco, v, 0, MAX_REPS).grid(row=i, column=1, padx=(8, 8))
+            etiqueta(marco, p.unidad, 11, TENUE, width=10, anchor="w").grid(row=i, column=2, sticky="w")
+            self.anotado.append((p, v))
+
+    def hechas(self) -> list[tuple[Paso, int]]:
+        """Lo anotado. Un campo vacío o inválido cuenta como la cantidad sugerida."""
+        return [(p, min(MAX_REPS, int(v.get())) if v.get().strip().isdecimal() else p.reps) for p, v in self.anotado]
+
     def fila(self, *botones) -> None:
         marco = tk.Frame(self, bg=FONDO)
         marco.pack(fill="x", pady=(8, 0))
@@ -124,11 +161,15 @@ class VentanaPausa(tk.Toplevel):
         actual = fases[self.fase].ejercicio if self.fase < len(fases) else None
         for i, linea in enumerate(self.lineas):
             linea.configure(fg=ACENTO if i == actual else TEXTO)
-        self.clave.configure(text="" if actual is None else self.entreno.claves[actual])
+        self.clave.configure(text="" if actual is None else self.entreno.pasos[actual].clave)
+
+    @property
+    def en_curso(self) -> bool:
+        return self.empezo is not None or self.activo is not None
 
     def cerrar(self) -> None:
-        """La X pospone, salvo a medio entrenamiento: ahí solo minimiza para no perderlo."""
-        if self.empezo is None:
+        """La X pospone, salvo con un entrenamiento empezado o por anotar: ahí solo minimiza para no perderlo."""
+        if not self.en_curso:
             self.app.posponer()
         else:
             self.iconify()
@@ -147,20 +188,29 @@ class VentanaPausa(tk.Toplevel):
         self.dibujar()
 
     def caminata(self) -> None:
-        self.app.fin_pausa("corta", time.monotonic() - self.abierta, "", "Caminata")
+        self.app.fin_pausa("corta", time.monotonic() - self.abierta, "", "Caminata", [])
 
     def terminar(self) -> None:
         activo = time.monotonic() - (self.empezo or self.abierta)
         if self.entreno:
-            self.app.fin_pausa("entrenamiento", activo, self.entreno.id, self.entreno.nombre)
+            self.activo = activo
+            self.dibujar()
         else:
-            self.app.fin_pausa("corta", activo, "", ", ".join(self.corta))
+            hechas = self.hechas()
+            self.app.fin_pausa("corta", activo, "", self.resumen(hechas), hechas)
+
+    def guardar(self) -> None:
+        self.app.fin_pausa("entrenamiento", self.activo, self.entreno.id, self.entreno.nombre, self.hechas())
+
+    @staticmethod
+    def resumen(hechas: list[tuple[Paso, int]]) -> str:
+        return ", ".join(f"{p.nombre}: {n} {p.unidad}".rstrip() for p, n in hechas)
 
     def tick(self) -> None:
         if self.entreno is None:
             self.reloj.configure(text=f"De pie: {mmss(time.monotonic() - self.abierta)}")
             return
-        if self.empezo is None:
+        if self.empezo is None or self.activo is not None:
             return
         transcurrido = time.monotonic() - self.empezo
         fin = 0
@@ -199,9 +249,7 @@ class VentanaAjustes(tk.Toplevel):
             etiqueta(self, texto).grid(row=fila, column=0, sticky="w", pady=4, padx=(0, 20))
             v = self.vars[nombre] = tk.StringVar(value=str(getattr(app.cfg, nombre)))
             minimo, maximo = LIMITES[nombre]
-            tk.Spinbox(self, from_=minimo, to=maximo, textvariable=v, width=5, justify="center", font=(FUENTE, 12),
-                       bg=PANEL, fg=TEXTO, insertbackground=TEXTO, buttonbackground=BORDE, relief="flat",
-                       highlightthickness=1, highlightbackground=BORDE, highlightcolor=ACENTO).grid(row=fila, column=1, sticky="e")
+            numero(self, v, minimo, maximo).grid(row=fila, column=1, sticky="e")
             fila += 1
         etiqueta(self, "Nivel en calistenia").grid(row=fila, column=0, sticky="w", pady=4)
         v = self.vars["nivel"] = tk.StringVar(value=app.cfg.nivel)
@@ -271,6 +319,7 @@ class App(tk.Tk):
         self.cfg = Config.cargar(RUTA_CONFIG)
         self.crono = Cronometro(self.cfg)
         self.registro = Registro(RUTA_REGISTRO)
+        self.repeticiones = Repeticiones(RUTA_REPETICIONES)
         self.pausa: VentanaPausa | None = None
         self.ajustes: VentanaAjustes | None = None
         self.app_mic: str | None = None
@@ -323,7 +372,7 @@ class App(tk.Tk):
             if self.pausa:
                 self.pausa.tick()
                 # Repite el sonido al minuto y a los dos minutos por si no lo oíste.
-                if self.pausa.empezo is None and self._avisos < 3 and ahora - self.pausa.abierta >= 60 * self._avisos and not self.app_mic:
+                if not self.pausa.en_curso and self._avisos < 3 and ahora - self.pausa.abierta >= 60 * self._avisos and not self.app_mic:
                     self._avisos += 1
                     if self.cfg.sonido:
                         sistema.sonar()
@@ -371,12 +420,15 @@ class App(tk.Tk):
             self.pausa.destroy()
             self.pausa = None
 
-    def fin_pausa(self, tipo: str, activo_s: float, id_: str, detalle: str) -> None:
+    def fin_pausa(self, tipo: str, activo_s: float, id_: str, detalle: str,
+                  hechas: list[tuple[Paso, int]]) -> None:
         try:
+            if hechas:
+                self.repeticiones.agregar(tipo == "corta", hechas)
             self.registro.agregar(tipo, self.crono.sentado_s, activo_s, id_, detalle)
-        except OSError as e:        # p. ej. registro.csv abierto en Excel: se deja la pausa abierta para reintentar
+        except OSError as e:        # p. ej. un CSV abierto en Excel: se deja la pausa abierta para reintentar
             messagebox.showerror("Pausas activas",
-                                 f"No pude guardar la pausa. Si tienes registro.csv abierto, ciérralo e intenta otra vez.\n\n{e}",
+                                 f"No pude guardar la pausa. Si tienes registro.csv o repeticiones.csv abierto, ciérralo e intenta otra vez.\n\n{e}",
                                  parent=self.pausa or self)
             return
         self._cerrar_pausa()

@@ -2,3 +2,4 @@ config.json
 config.tmp
 registro.csv
 __pycache__/
+repeticiones.csv

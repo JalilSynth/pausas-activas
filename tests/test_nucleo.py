@@ -5,8 +5,8 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from entrenamientos import FACTOR_PIERNA, GRUPOS, MAX_MINUTOS, NIVELES, catalogo, pausa_corta, siguiente  # noqa: E402
-from nucleo import Config, Cronometro, Registro  # noqa: E402
+from entrenamientos import FACTOR_PIERNA, GRUPOS, MAX_MINUTOS, MAX_REPS, NIVELES, Metas, catalogo, pausa_corta, siguiente  # noqa: E402
+from nucleo import Config, Cronometro, Registro, Repeticiones  # noqa: E402
 from sistema import nombre_legible  # noqa: E402
 
 
@@ -62,17 +62,17 @@ class PruebasEntrenamientos(unittest.TestCase):
 
     def test_todos_trabajan_cada_grupo_en_15_minutos_o_menos(self):
         for nivel, barra, mancuernas in self.equipos():
-            for e in catalogo(nivel, barra, True, mancuernas):
+            for e in catalogo(Metas(nivel), barra, True, mancuernas):
                 self.assertLessEqual(e.segundos, MAX_MINUTOS * 60, e.id)
-                self.assertEqual(len(e.ejercicios), len(GRUPOS))
-                for texto, grupo in zip(e.ejercicios, GRUPOS.values()):
+                self.assertEqual(len(e.pasos), len(GRUPOS))
+                for texto, grupo in zip([p.texto for p in e.pasos], GRUPOS.values()):
                     self.assertTrue(any(texto.startswith(x.nombre) for x in grupo), texto)
                 guiados = {f.ejercicio for f in e.fases} - {None}
                 self.assertEqual(guiados, set(range(len(GRUPOS))))
 
     def test_la_pierna_lleva_al_menos_el_triple_que_el_brazo(self):
         def total(e, nivel, corta):
-            return e.reps(nivel, corta) * (2 if e.por_lado else 1)
+            return e.reps_iniciales(nivel, corta) * (2 if e.por_lado else 1)
 
         for nivel in NIVELES:
             for corta in (True, False):
@@ -85,40 +85,77 @@ class PruebasEntrenamientos(unittest.TestCase):
 
     def test_marca_por_pierna_y_repite_cuadriceps(self):
         for nivel, barra, mancuernas in self.equipos():
-            for e in catalogo(nivel, barra, True, mancuernas):
-                for texto in e.ejercicios:
+            for e in catalogo(Metas(nivel), barra, True, mancuernas):
+                for texto in [p.texto for p in e.pasos]:
                     if texto.startswith(("Step", "Desplantes", "Sentadillas búl", "Elevaciones")) or "una pierna" in texto:
                         self.assertTrue(texto.endswith("por pierna"), texto)
                 if e.id != "carrera":
-                    self.assertIn("2 ×", e.ejercicios[0], (nivel, e.id))
+                    self.assertIn("2 ×", e.pasos[0].texto, (nivel, e.id))
 
     def test_respeta_el_equipo(self):
         for nivel, barra, mancuernas in self.equipos():
-            texto = " ".join(x for e in catalogo(nivel, barra, True, mancuernas) for x in e.ejercicios)
-            texto += " ".join(x for i in range(20) for x in pausa_corta(i, nivel, barra, mancuernas))
+            texto = " ".join(x for e in catalogo(Metas(nivel), barra, True, mancuernas) for x in [p.texto for p in e.pasos])
+            texto += " ".join(x for i in range(20) for x in [p.texto for p in pausa_corta(i, Metas(nivel), barra, mancuernas)])
             if not barra:
                 for prohibido in ("Pull-ups", "Chin-ups", "colgado"):
                     self.assertNotIn(prohibido, texto)
             if not mancuernas:
                 self.assertNotIn("mancuerna", texto)
                 self.assertNotIn("Patada", texto)
-        self.assertNotIn("carrera", [e.id for e in catalogo("intermedio", True, False, True)])
+        self.assertNotIn("carrera", [e.id for e in catalogo(Metas(), True, False, True)])
 
     def test_la_pausa_corta_lleva_pierna_brazos_y_abdomen(self):
         for i in range(12):
-            p = pausa_corta(i, "intermedio", True, True)
+            p = [x.texto for x in pausa_corta(i, Metas(), True, True)]
             for texto, grupo in zip(p, ("Cuádriceps", "Bíceps", "Tríceps", "Abdomen"), strict=True):
                 self.assertTrue(any(texto.startswith(x.nombre) for x in GRUPOS[grupo]), texto)
 
     def test_rota_por_todos_y_salta_los_no_disponibles(self):
-        lista = catalogo("intermedio", True, True, True)
+        lista = catalogo(Metas(), True, True, True)
         vistos, ultimo = [], "empuje_jalon"     # id de la versión anterior: empieza desde el primero
         for _ in lista:
             ultimo = siguiente(lista, ultimo).id
             vistos.append(ultimo)
         self.assertEqual(vistos, [e.id for e in lista])
         self.assertEqual(siguiente(lista, ultimo).id, lista[0].id)
-        self.assertEqual(siguiente(catalogo("intermedio", True, False, True), "completo_3").id, "completo_4")
+        self.assertEqual(siguiente(catalogo(Metas(), True, False, True), "completo_3").id, "completo_4")
+
+
+class PruebasMetas(unittest.TestCase):
+    def test_la_siguiente_sugerencia_es_lo_que_hiciste(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Repeticiones(Path(d) / "repeticiones.csv")
+            self.assertEqual(r.marcas(), {})
+            pasos = catalogo(Metas(), True, True, True)[0].pasos
+            r.agregar(False, [(p, p.reps + 5) for p in pasos])
+            r.agregar(False, [(pasos[0], 20), (pasos[1], 0)])       # 0 = no lo hizo
+            nuevos = catalogo(Metas("intermedio", r.marcas()), True, True, True)[0].pasos
+            self.assertEqual(nuevos[0].reps, 20)
+            self.assertEqual([p.reps for p in nuevos[1:]], [p.reps + 5 for p in pasos[1:]])
+
+    def test_pausa_y_entrenamiento_van_por_separado(self):
+        metas = Metas("intermedio", {("Curl martillo", True): 14})
+        def reps(corta):
+            pasos = pausa_corta(1, metas, True, True) if corta else catalogo(metas, True, True, True)[1].pasos
+            return next(p.reps for p in pasos if p.nombre == "Curl martillo")
+        self.assertEqual((reps(True), reps(False)), (14, 21))
+        metas.marcas["Curl martillo", False] = 16
+        self.assertEqual((reps(True), reps(False)), (14, 16))
+
+    def test_con_cualquier_cantidad_no_pasa_de_15_minutos(self):
+        nombres = [n for g in GRUPOS.values() for e in g for n in (e.nombre_con(True), e.nombre_con(False))]
+        for reps in (1, 30, 60, MAX_REPS):
+            metas = Metas("intermedio", {(n, False): reps for n in nombres})
+            for barra in (True, False):
+                for mancuernas in (True, False):
+                    for e in catalogo(metas, barra, True, mancuernas):
+                        self.assertLessEqual(e.segundos, MAX_MINUTOS * 60, (reps, e.id))
+                        self.assertEqual(e.pasos[0].grupo, "Cuádriceps")
+                        self.assertTrue(all(f.segundos > 0 for f in e.fases))
+
+    def test_nombres_unicos(self):
+        nombres = [e.nombre for g in GRUPOS.values() for e in g]
+        self.assertEqual(len(nombres), len(set(nombres)))
 
 
 class PruebasArchivos(unittest.TestCase):
