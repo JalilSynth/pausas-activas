@@ -1,84 +1,160 @@
-"""Catálogo de entrenamientos (15 min o menos) y pausas cortas. Para cambiar o agregar rutinas, edita aquí."""
+"""Entrenamientos de cuerpo completo (15 min o menos) y pausas cortas.
+
+Para cambiar o agregar ejercicios, edita GRUPOS: cada entrenamiento toma uno de cada grupo.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 NIVELES = ("intermedio", "avanzado")
 MAX_MINUTOS = 15
+VUELTAS = 2
+TRABAJO_S, CAMBIO_S = 45, 15
+SESIONES = 6
 
-Fase = tuple[str, int]      # (texto, segundos)
+
+@dataclass(frozen=True)
+class Ejercicio:
+    nombre: str
+    clave: str                  # cómo hacerlo, en una línea
+    por_lado: bool = False
+    requiere: str = ""          # "", "mancuernas", "barra" o "sin_mancuernas"
+    carga: bool = False         # se le agregan mancuernas si las hay
+
+    def texto(self, reps: int, mancuernas: bool) -> str:
+        nombre = self.nombre + (" con mancuernas" if self.carga and mancuernas else "")
+        return f"{nombre}: {reps}" + (" por lado" if self.por_lado else "")
+
+
+_E = Ejercicio
+GRUPOS: dict[str, tuple[Ejercicio, ...]] = {
+    "Cuádriceps": (
+        _E("Step-ups", "Sube a una silla firme o escalón empujando con el talón de arriba.", True, carga=True),
+        _E("Desplantes agachado", "Haz los desplantes sin subir del todo: la cadera se queda baja.", True, carga=True),
+        _E("Sentadillas", "Pies al ancho de hombros, baja hasta donde mantengas la espalda recta.", carga=True),
+        _E("Sentadillas búlgaras", "Pie de atrás sobre una silla. Baja recto.", True, carga=True),
+        _E("Sentadillas con pausa", "Aguanta 2 s abajo antes de subir.", carga=True),
+        _E("Desplantes hacia atrás", "Paso largo atrás, rodilla casi al piso.", True, carga=True),
+    ),
+    "Bíceps": (
+        _E("Curl concentrado", "Sentado, codo apoyado en el muslo. Baja lento.", True, "mancuernas"),
+        _E("Curl martillo", "Palmas mirándose, codos quietos.", requiere="mancuernas"),
+        _E("Curl con mancuernas", "Palmas arriba, sin balancearte.", requiere="mancuernas"),
+        _E("Chin-ups", "Palmas hacia ti. Completa con bajadas lentas si no salen todas.", requiere="barra"),
+        _E("Curl con mochila cargada", "Tómala del asa superior, codos quietos.", requiere="sin_mancuernas"),
+    ),
+    "Glúteo y femoral": (
+        _E("Peso muerto rumano", "Cadera atrás, espalda recta, rodillas apenas dobladas.", carga=True),
+        _E("Puente de glúteo a una pierna", "Talón cerca de la cadera, aprieta arriba 1 s.", True),
+        _E("Peso muerto a una pierna", "Espalda recta; apóyate en la pared si pierdes equilibrio.", True, carga=True),
+        _E("Hip thrust en el sillón", "Hombros sobre el asiento, sube hasta alinear el tronco.", carga=True),
+    ),
+    "Tríceps": (
+        _E("Push-ups diamante", "Manos juntas bajo el pecho. Apoya rodillas si hace falta."),
+        _E("Patada de tríceps", "Tronco inclinado, codo pegado; estira por completo.", requiere="mancuernas"),
+        _E("Extensión sobre la cabeza", "Una mancuerna con ambas manos, codos al frente.", requiere="mancuernas"),
+        _E("Fondos en silla firme", "Silla contra la pared; baja solo hasta donde el hombro no moleste."),
+    ),
+    "Espalda": (
+        _E("Pull-ups", "Palmas al frente. Completa con bajadas lentas si no salen todas.", requiere="barra"),
+        _E("Remo a una mano", "Apoya la otra mano, lleva el codo a la cadera.", True, "mancuernas"),
+        _E("Remo con mochila cargada", "Tronco inclinado, espalda recta.", requiere="sin_mancuernas"),
+        _E("Superman", "Boca abajo, levanta brazos y piernas 1 s.", requiere="sin_mancuernas"),
+    ),
+    "Pecho y hombro": (
+        _E("Push-ups", "Cuerpo recto, pecho cerca del piso."),
+        _E("Press de hombro", "De pie, abdomen firme, sin arquear la espalda.", requiere="mancuernas"),
+        _E("Pike push-ups", "Cadera alta, cabeza hacia el piso entre las manos."),
+        _E("Press en el piso", "Acostado, baja hasta tocar con los codos.", requiere="mancuernas"),
+    ),
+    "Abdomen": (
+        _E("Crunches", "Despega los omóplatos, sin jalar el cuello."),
+        _E("Elevaciones de piernas", "Acostado, espalda baja pegada al piso."),
+        _E("Sit-ups", "Sube completo y baja lento."),
+        _E("Crunch de bicicleta", "Codo hacia la rodilla contraria, lento.", True),
+        _E("Rodillas al pecho colgado", "Sin balancearte, baja lento.", requiere="barra"),
+    ),
+}
+GRUPOS_PAUSA = ("Cuádriceps", "Bíceps", "Tríceps", "Abdomen")
+
+
+@dataclass(frozen=True)
+class Fase:
+    texto: str
+    segundos: int
+    ejercicio: int | None = None    # posición en `Entrenamiento.ejercicios`
 
 
 @dataclass(frozen=True)
 class Entrenamiento:
     id: str
     nombre: str
+    vueltas: int
     ejercicios: tuple[str, ...]
+    claves: tuple[str, ...]
     fases: tuple[Fase, ...]
+    previo: str = ""            # lo que va antes del circuito, si no es solo calentar
 
     @property
     def segundos(self) -> int:
-        return sum(s for _, s in self.fases)
+        return sum(f.segundos for f in self.fases)
 
     @property
     def minutos(self) -> int:
         return round(self.segundos / 60)
 
 
-def _rondas(cuantas: int, minutos: int) -> tuple[Fase, ...]:
-    """Cada ronda empieza a tiempo fijo: lo que sobra es descanso, y así la duración no se alarga."""
-    return (("Calienta: versión fácil de cada ejercicio", 120),
-            *((f"Ronda {i} de {cuantas}", minutos * 60) for i in range(1, cuantas + 1)))
+def _disponibles(grupo: str, barra: bool, mancuernas: bool) -> list[Ejercicio]:
+    hay = {"": True, "barra": barra, "mancuernas": mancuernas, "sin_mancuernas": not mancuernas}
+    return [e for e in GRUPOS[grupo] if hay[e.requiere]]
 
 
-def catalogo(nivel: str, barra: bool, correr: bool) -> list[Entrenamiento]:
-    """Entrenamientos disponibles, en el orden en que rotan."""
-    def n(intermedio: int, avanzado: int) -> int:
-        return avanzado if nivel == "avanzado" else intermedio
-
-    remo = f"{n(12, 15)} remos con mochila cargada"
-    lista = [
-        Entrenamiento("empuje_jalon", "Empuje y jalón", (
-            f"{n(6, 10)} pull-ups" if barra else remo,
-            f"{n(15, 25)} push-ups",
-            f"{n(20, 30)} s de hollow hold",
-        ), _rondas(4, 3)),
-        Entrenamiento("carrera_suave", "Carrera suave", (
-            "A un ritmo en el que puedas platicar",
-        ), (("Camina rápido", 120), ("Trota suave", 720), ("Camina", 60))),
-        Entrenamiento("piernas_core", "Piernas y core", (
-            f"{n(8, 12)} sentadillas búlgaras por pierna",
-            f"{n(10, 15)} puentes de glúteo a una pierna, por lado",
-            f"{n(8, 12)} elevaciones de piernas " + ("colgado" if barra else "en el piso"),
-        ), _rondas(4, 3)),
-        Entrenamiento("jalon_hombro", "Jalón y hombro", (
-            f"{n(5, 8)} chin-ups, bajando en 3 s" if barra else remo + ", bajando en 3 s",
-            f"{n(8, 12)} pike push-ups",
-            f"{n(30, 45)} s de plancha",
-        ), _rondas(4, 3)),
-        Entrenamiento("carrera_cambios", "Carrera con cambios", (
-            "6 veces: 30 s rápido y 60 s suave",
-            "Rápido, sin llegar a sprint máximo",
-        ), (("Trota suave", 180),
-            *(f for i in range(1, 7) for f in ((f"Rápido {i} de 6", 30), ("Suave", 60))),
-            ("Camina", 120))),
-        Entrenamiento("50_50_50", "50 / 50 / 50", (
-            "10 sit-ups", "10 push-ups", "10 crunches",
-        ), _rondas(5, 2)),
-        Entrenamiento("circuito", "Circuito de 11 minutos", (
-            "Ritmo exigente, 1 min cada ejercicio",
-            "Marcha en tu lugar entre uno y otro",
-        ), (("Jumping jacks suaves", 60),
-            ("Burpees sin push-up", 60), ("Marcha", 60),
-            ("Rodillas altas", 60), ("Marcha", 60),
-            ("Zancadas con salto", 60), ("Marcha", 60),
-            ("Rodillas altas", 60), ("Marcha", 60),
-            ("Sentadillas con salto", 60), ("Marcha", 60))),
-    ]
-    return [e for e in lista if correr or not e.id.startswith("carrera")]
+def _elegir(numero: int, grupos, barra: bool, mancuernas: bool) -> list[Ejercicio]:
+    listas = [_disponibles(g, barra, mancuernas) for g in grupos]
+    return [lista[numero % len(lista)] for lista in listas]
 
 
-_ORDEN = [e.id for e in catalogo("intermedio", True, True)]
+def _reps(e: Ejercicio, nivel: str) -> int:
+    if e.requiere == "barra":
+        return 10 if nivel == "avanzado" else 6
+    if e.por_lado:
+        return 10 if nivel == "avanzado" else 8
+    return 15 if nivel == "avanzado" else 12
+
+
+def _circuito(cuantos: int, vueltas: int) -> list[Fase]:
+    fases = []
+    for vuelta in range(1, vueltas + 1):
+        for i in range(cuantos):
+            fases.append(Fase(f"Vuelta {vuelta} de {vueltas}", TRABAJO_S, i))
+            fases.append(Fase("Cambia, sigue el marcado", CAMBIO_S, (i + 1) % cuantos))
+    return fases[:-1]       # tras el último ejercicio no hay cambio
+
+
+def catalogo(nivel: str, barra: bool, correr: bool, mancuernas: bool) -> list[Entrenamiento]:
+    """Entrenamientos en el orden en que rotan. Todos trabajan los siete grupos."""
+    lista = []
+
+    def agregar(id_: str, nombre: str, numero: int, vueltas: int, inicio: list[Fase],
+                previo: str = "") -> None:
+        elegidos = _elegir(numero, GRUPOS, barra, mancuernas)
+        lista.append(Entrenamiento(
+            id_, nombre, vueltas,
+            tuple(e.texto(_reps(e, nivel), mancuernas) for e in elegidos),
+            tuple(e.clave for e in elegidos),
+            tuple(inicio + _circuito(len(elegidos), vueltas)), previo))
+
+    calentar = [Fase("Calienta: sentadillas y círculos de brazos", 60)]
+    for n in range(SESIONES):
+        agregar(f"completo_{n + 1}", f"Cuerpo completo {n + 1}", n, VUELTAS, calentar)
+        if n == 2 and correr:
+            agregar("carrera", "Correr y cuerpo completo", n + 3, 1,
+                    [Fase("Camina rápido", 60), Fase("Trota suave y regresa", 360)],
+                    "Primero: 1 min caminando y 6 min trotando")
+    return lista
+
+
+_ORDEN = [e.id for e in catalogo("intermedio", True, True, True)]
 
 
 def siguiente(disponibles: list[Entrenamiento], ultimo_id: str | None) -> Entrenamiento:
@@ -94,16 +170,6 @@ def siguiente(disponibles: list[Entrenamiento], ultimo_id: str | None) -> Entren
     return disponibles[0]
 
 
-def pausa_corta(numero: int, barra: bool) -> str:
-    """Alterna caminar 5 min con algo de fuerza o movilidad, lejos del fallo."""
-    if numero % 2 == 0:
-        return "Camina 5 minutos"
-    opciones = [
-        "20 sentadillas y 10 push-ups",
-        "3 min de movilidad: hombros, cadera y espalda",
-        "10 zancadas por pierna y 20 elevaciones de talón",
-        "2 planchas de 40 s",
-    ]
-    if barra:
-        opciones.insert(1, "3 pull-ups fáciles y 20 s colgado")
-    return opciones[(numero // 2) % len(opciones)]
+def pausa_corta(numero: int, nivel: str, barra: bool, mancuernas: bool) -> list[str]:
+    """Una vuelta de pierna, bíceps, tríceps y abdomen, con menos repeticiones que en el entrenamiento."""
+    return [e.texto(_reps(e, nivel) * 2 // 3, mancuernas) for e in _elegir(numero, GRUPOS_PAUSA, barra, mancuernas)]

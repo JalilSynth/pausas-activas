@@ -25,6 +25,7 @@ class Config:
     nivel: str = "intermedio"
     barra: bool = True
     correr: bool = True
+    mancuernas: bool = True
     sonido: bool = True
     respetar_reuniones: bool = True
 

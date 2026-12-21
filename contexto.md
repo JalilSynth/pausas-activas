@@ -6,11 +6,11 @@ Archivo de contexto vivo del proyecto (léelo al retomar el trabajo en un chat n
 Cronómetro personal para Windows, aparte de Escriba. Avisa tras 30 min sentado y sugiere qué hacer: un entrenamiento
 al día de 15 min o menos y pausas cortas el resto. Python con tkinter, sin dependencias.
 
-Pensada para nivel intermedio o avanzado en calistenia, con opción de correr y hacer pull-ups.
+Pensada para nivel intermedio o avanzado en calistenia.
 
 ## Estructura
 - `pausas.pyw`: ventanas (principal, aviso, ajustes).
-- `entrenamientos.py`: catálogo, rotación y pausas cortas.
+- `entrenamientos.py`: ejercicios por grupo muscular, rotación y pausas cortas.
 - `nucleo.py`: cronómetro, configuración y registro CSV. Sin interfaz.
 - `sistema.py`: Windows (bloqueo, micrófono en uso, sonido, inicio automático, instancia única).
 - `tests/test_nucleo.py`: `python tests/test_nucleo.py`.
@@ -18,9 +18,10 @@ Pensada para nivel intermedio o avanzado en calistenia, con opción de correr y 
 
 ## Decisiones
 - 30 min: ver evidencia en `README.md`.
-- La primera idea era 50/50/50 en cada pausa; se cambió por sugerencias variadas. El 50/50/50 quedó como un entrenamiento más.
+- Cada entrenamiento y cada pausa corta llevan pierna, bíceps, tríceps y abdomen; el entrenamiento suma glúteo,
+  espalda y pecho u hombro. Antes rotaban por zona y se descartó por dejar la pierna para otro día.
 - Máximo 15 minutos: un entrenamiento al día, no en cada pausa.
-- Las rondas empiezan a tiempo fijo para que ningún entrenamiento pase de 15 min.
+- Equipo opcional: mancuernas, barra y salir a correr. Sin él, cada grupo conserva al menos un ejercicio.
 - El aviso no aparece con el micrófono en uso, para no interrumpir reuniones.
 
 ## Reglas del dueño
@@ -28,5 +29,5 @@ Pensada para nivel intermedio o avanzado en calistenia, con opción de correr y 
 - Nunca agregar a Claude como contributor ni coautor en GitHub.
 
 ## Estado (21 dic 2026)
-- v1 probada en Linux (lógica y ventanas). Falta la primera prueba en Windows: sonido, bloqueo, micrófono e inicio automático.
+- v2: cuerpo completo con mancuernas. Abre y registra en Windows; falta confirmar sonido, bloqueo, micrófono e inicio automático.
 - Repositorio público: https://github.com/JalilSynth/pausas-activas (licencia MIT). No subir datos personales.

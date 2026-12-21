@@ -5,7 +5,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from entrenamientos import MAX_MINUTOS, NIVELES, catalogo, pausa_corta, siguiente  # noqa: E402
+from entrenamientos import GRUPOS, MAX_MINUTOS, NIVELES, catalogo, pausa_corta, siguiente  # noqa: E402
 from nucleo import Config, Cronometro, Registro  # noqa: E402
 from sistema import nombre_legible  # noqa: E402
 
@@ -54,29 +54,49 @@ class PruebasCronometro(unittest.TestCase):
 
 
 class PruebasEntrenamientos(unittest.TestCase):
-    def test_ninguno_pasa_de_15_minutos(self):
+    def equipos(self):
         for nivel in NIVELES:
             for barra in (True, False):
-                for e in catalogo(nivel, barra, True):
-                    self.assertLessEqual(e.segundos, MAX_MINUTOS * 60, e.id)
+                for mancuernas in (True, False):
+                    yield nivel, barra, mancuernas
 
-    def test_respeta_barra_y_carrera(self):
-        lista = catalogo("avanzado", False, False)
-        texto = " ".join(x for e in lista for x in e.ejercicios).lower()
-        for prohibido in ("pull-up", "chin-up", "colgado"):
-            self.assertNotIn(prohibido, texto)
-        self.assertFalse([e for e in lista if "carrera" in e.id])
-        self.assertNotIn("colgado", " ".join(pausa_corta(i, False) for i in range(20)))
+    def test_todos_trabajan_cada_grupo_en_15_minutos_o_menos(self):
+        for nivel, barra, mancuernas in self.equipos():
+            for e in catalogo(nivel, barra, True, mancuernas):
+                self.assertLessEqual(e.segundos, MAX_MINUTOS * 60, e.id)
+                self.assertEqual(len(e.ejercicios), len(GRUPOS))
+                for texto, grupo in zip(e.ejercicios, GRUPOS.values()):
+                    self.assertTrue(any(texto.startswith(x.nombre) for x in grupo), texto)
+                guiados = {f.ejercicio for f in e.fases} - {None}
+                self.assertEqual(guiados, set(range(len(GRUPOS))))
+
+    def test_respeta_el_equipo(self):
+        for nivel, barra, mancuernas in self.equipos():
+            texto = " ".join(x for e in catalogo(nivel, barra, True, mancuernas) for x in e.ejercicios)
+            texto += " ".join(x for i in range(20) for x in pausa_corta(i, nivel, barra, mancuernas))
+            if not barra:
+                for prohibido in ("Pull-ups", "Chin-ups", "colgado"):
+                    self.assertNotIn(prohibido, texto)
+            if not mancuernas:
+                self.assertNotIn("mancuerna", texto)
+                self.assertNotIn("Patada", texto)
+        self.assertNotIn("carrera", [e.id for e in catalogo("intermedio", True, False, True)])
+
+    def test_la_pausa_corta_lleva_pierna_brazos_y_abdomen(self):
+        for i in range(12):
+            p = pausa_corta(i, "intermedio", True, True)
+            for texto, grupo in zip(p, ("Cuádriceps", "Bíceps", "Tríceps", "Abdomen"), strict=True):
+                self.assertTrue(any(texto.startswith(x.nombre) for x in GRUPOS[grupo]), texto)
 
     def test_rota_por_todos_y_salta_los_no_disponibles(self):
-        lista = catalogo("intermedio", True, True)
-        vistos, ultimo = [], None
+        lista = catalogo("intermedio", True, True, True)
+        vistos, ultimo = [], "empuje_jalon"     # id de la versión anterior: empieza desde el primero
         for _ in lista:
             ultimo = siguiente(lista, ultimo).id
             vistos.append(ultimo)
         self.assertEqual(vistos, [e.id for e in lista])
         self.assertEqual(siguiente(lista, ultimo).id, lista[0].id)
-        self.assertEqual(siguiente(catalogo("intermedio", True, False), "empuje_jalon").id, "piernas_core")
+        self.assertEqual(siguiente(catalogo("intermedio", True, False, True), "completo_3").id, "completo_4")
 
 
 class PruebasArchivos(unittest.TestCase):

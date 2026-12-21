@@ -43,7 +43,7 @@ def etiqueta(padre, texto="", tam=11, color=TEXTO, negrita=False, **kw):
 class VentanaPausa(tk.Toplevel):
     """Aviso siempre encima. No toma el teclado, para no comerse lo que estés escribiendo.
 
-    Muestra el entrenamiento del día (con guía de rondas al pulsar Empezar) o una pausa corta.
+    Muestra el entrenamiento del día (con guía de tiempos al pulsar Empezar) o una pausa corta.
     """
 
     def __init__(self, app: "App", entrenar: bool):
@@ -53,9 +53,9 @@ class VentanaPausa(tk.Toplevel):
         self.empezo: float | None = None        # cuándo arrancó la guía del entrenamiento
         self.fase = -1
         cfg = app.cfg
-        self.opciones = catalogo(cfg.nivel, cfg.barra, cfg.correr)
+        self.opciones = catalogo(cfg.nivel, cfg.barra, cfg.correr, cfg.mancuernas)
         self.entreno = siguiente(self.opciones, app.registro.ultimo_entrenamiento()) if entrenar else None
-        self.corta = pausa_corta(app.registro.del_dia()[0], cfg.barra)
+        self.corta = pausa_corta(app.registro.del_dia()[0], cfg.nivel, cfg.barra, cfg.mancuernas)
         self.title("Hora de levantarte")
         self.attributes("-topmost", True)
         self.resizable(False, False)
@@ -78,35 +78,54 @@ class VentanaPausa(tk.Toplevel):
         tk.Frame(self, bg=FONDO, width=ancho, height=1).pack()
 
         if self.entreno is None:
-            etiqueta(self, self.corta, 17, ACENTO, True, wraplength=ancho, justify="left").pack(anchor="w")
+            etiqueta(self, "Una vuelta, sin llegar al límite", 11, TENUE).pack(anchor="w", pady=(0, 6))
+            for texto in self.corta:
+                etiqueta(self, texto, 15, wraplength=ancho, justify="left").pack(anchor="w", pady=2)
             self.reloj = etiqueta(self, "", 11, TENUE)
             self.reloj.pack(anchor="w", pady=(12, 12))
             boton(self, "Hecho", self.terminar, principal=True).pack(fill="x")
-            boton(self, f"En {self.app.cfg.minutos_posponer} min", self.app.posponer).pack(fill="x", pady=(8, 0))
+            self.fila(("Solo caminé", self.caminata), (f"En {self.app.cfg.minutos_posponer} min", self.app.posponer))
             self.tick()
             return
 
         e = self.entreno
         etiqueta(self, e.nombre, 18, ACENTO, True).pack(anchor="w")
-        rondas = sum(1 for texto, _ in e.fases if texto.startswith("Ronda"))
-        etiqueta(self, f"{e.minutos} min" + (f" · {rondas} rondas de:" if rondas else ""), 11, TENUE).pack(anchor="w", pady=(0, 6))
-        for texto in e.ejercicios:
-            etiqueta(self, texto, 14, wraplength=ancho, justify="left").pack(anchor="w", pady=2)
-        if rondas:
-            etiqueta(self, "Deja 1 a 3 repeticiones sin hacer. Lo que sobre de la ronda es descanso.",
-                     10, TENUE, wraplength=ancho, justify="left").pack(anchor="w", pady=(6, 0))
+        etiqueta(self, f"{e.minutos} min · " + ("1 vuelta" if e.vueltas == 1 else f"{e.vueltas} vueltas"),
+                 11, TENUE).pack(anchor="w", pady=(0, 6))
+        if e.previo:
+            etiqueta(self, e.previo, 13, wraplength=ancho, justify="left").pack(anchor="w", pady=1)
+        self.lineas = [etiqueta(self, texto, 13, wraplength=ancho, justify="left") for texto in e.ejercicios]
+        for linea in self.lineas:
+            linea.pack(anchor="w", pady=1)
+        self.clave = etiqueta(self, "Elige un peso que cueste al final, pero deja 1 a 3 repeticiones sin hacer. "
+                              "Si es ligero, baja en 3 segundos.", 10, TENUE, wraplength=ancho, justify="left",
+                              height=2, anchor="nw")
+        self.clave.pack(anchor="w", pady=(8, 0))
         self.reloj = etiqueta(self, "", 14, ACENTO, True)
-        self.reloj.pack(anchor="w", pady=(12, 12))
+        self.reloj.pack(anchor="w", pady=(8, 10))
         if self.empezo is None:
-            boton(self, "Empezar", self.empezar, principal=True).pack(fill="x")
-            fila = tk.Frame(self, bg=FONDO)
-            fila.pack(fill="x", pady=(8, 0))
-            for texto, accion in (("Otro", self.otro), ("Pausa corta", self.cambiar_a_corta),
-                                  (f"En {self.app.cfg.minutos_posponer} min", self.app.posponer)):
-                boton(fila, texto, accion).pack(side="left", expand=True, fill="x", padx=2)
+            boton(self, "Empezar con guía", self.empezar, principal=True).pack(fill="x")
+            self.fila(("Ya lo hice", self.terminar), ("Otro", self.otro))
+            self.fila(("Pausa corta", self.cambiar_a_corta), (f"En {self.app.cfg.minutos_posponer} min", self.app.posponer))
         else:
             boton(self, "Terminé", self.terminar, principal=True).pack(fill="x")
+            self.marcar_fase()
         self.tick()
+
+    def fila(self, *botones) -> None:
+        marco = tk.Frame(self, bg=FONDO)
+        marco.pack(fill="x", pady=(8, 0))
+        for i, (texto, accion) in enumerate(botones):
+            marco.columnconfigure(i, weight=1, uniform="botones")
+            boton(marco, texto, accion).grid(row=0, column=i, sticky="ew", padx=(8 if i else 0, 0))
+
+    def marcar_fase(self) -> None:
+        """Resalta el ejercicio actual (o el que sigue, durante el cambio) y muestra cómo hacerlo."""
+        fases = self.entreno.fases
+        actual = fases[self.fase].ejercicio if self.fase < len(fases) else None
+        for i, linea in enumerate(self.lineas):
+            linea.configure(fg=ACENTO if i == actual else TEXTO)
+        self.clave.configure(text="" if actual is None else self.entreno.claves[actual])
 
     def cerrar(self) -> None:
         """La X pospone, salvo a medio entrenamiento: ahí solo minimiza para no perderlo."""
@@ -128,12 +147,15 @@ class VentanaPausa(tk.Toplevel):
         self.entreno = None
         self.dibujar()
 
+    def caminata(self) -> None:
+        self.app.fin_pausa("corta", time.monotonic() - self.abierta, "", "Caminata")
+
     def terminar(self) -> None:
         activo = time.monotonic() - (self.empezo or self.abierta)
         if self.entreno:
             self.app.fin_pausa("entrenamiento", activo, self.entreno.id, self.entreno.nombre)
         else:
-            self.app.fin_pausa("corta", activo, "", self.corta)
+            self.app.fin_pausa("corta", activo, "", ", ".join(self.corta))
 
     def tick(self) -> None:
         if self.entreno is None:
@@ -143,16 +165,17 @@ class VentanaPausa(tk.Toplevel):
             return
         transcurrido = time.monotonic() - self.empezo
         fin = 0
-        for i, (texto, segundos) in enumerate(self.entreno.fases):
-            fin += segundos
+        for i, fase in enumerate(self.entreno.fases):
+            fin += fase.segundos
             if transcurrido < fin:
-                self.reloj.configure(text=f"{texto}   {mmss(fin - transcurrido)}")
+                self.reloj.configure(text=f"{fase.texto}   {mmss(fin - transcurrido)}")
                 break
         else:
             i = len(self.entreno.fases)
             self.reloj.configure(text="Listo, eso es todo")
         if i != self.fase:
             self.fase = i
+            self.marcar_fase()
             if self.app.cfg.sonido:
                 sistema.sonar()
 
@@ -190,6 +213,7 @@ class VentanaAjustes(tk.Toplevel):
         menu.grid(row=fila, column=1, sticky="e")
         fila += 1
         for nombre, texto, valor in (
+            ("mancuernas", "Tengo mancuernas", app.cfg.mancuernas),
             ("barra", "Tengo dónde hacer pull-ups", app.cfg.barra),
             ("correr", "Puedo salir a correr", app.cfg.correr),
             ("sonido", "Avisar con sonido", app.cfg.sonido),
@@ -201,7 +225,7 @@ class VentanaAjustes(tk.Toplevel):
                            activeforeground=TEXTO, font=(FUENTE, 11), bd=0, highlightthickness=0).grid(
                 row=fila, column=0, columnspan=2, sticky="w", pady=2)
             fila += 1
-        etiqueta(self, "Un entrenamiento de 15 min o menos al día. En las demás pausas, algo corto.", 10, TENUE,
+        etiqueta(self, "Un entrenamiento de 15 min o menos al día. En las demás pausas, una vuelta corta.", 10, TENUE,
                  justify="left", wraplength=int(360 * app.escala)).grid(
             row=fila, column=0, columnspan=2, sticky="w", pady=(12, 12))
         boton(self, "Empezar" if bienvenida else "Guardar", self.guardar, principal=True).grid(

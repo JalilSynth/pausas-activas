@@ -1,19 +1,21 @@
 # Pausas activas
 
 Cronómetro para Windows: cada 30 minutos sentado te avisa, encima de cualquier ventana, que te levantes y te dice qué
-hacer. Una vez al día propone un entrenamiento de 15 minutos o menos; en las demás pausas, algo de 2 a 5 minutos.
+hacer. Una vez al día propone un entrenamiento de cuerpo completo de 15 minutos o menos; en las demás pausas, una vuelta corta de
+pierna, bíceps, tríceps y abdomen.
 
 ![Cronómetro y aviso con el entrenamiento del día](vista.png)
 
 ## Usarlo
 1. Descarga el código (**Code > Download ZIP**) y descomprímelo donde quieras.
 2. Doble clic en `iniciar.bat`. Necesita Python 3.10 o más nuevo, sin instalar paquetes.
-3. Elige tu nivel, si tienes barra y si puedes salir a correr, y pulsa **Empezar**.
+3. Elige tu nivel y qué tienes: mancuernas, barra, dónde correr, y pulsa **Empezar**.
 
 Minimízala: el tiempo restante se ve en la barra de tareas. Cerrarla apaga el cronómetro.
 
-- **Entrenamiento del día:** sale en cada aviso hasta que lo hagas. **Empezar** arranca la guía de rondas con sonido;
-  **Otro** lo cambia; **Pausa corta** lo deja para después.
+- **Entrenamiento del día:** sale en cada aviso hasta que lo hagas. **Empezar con guía** marca cada ejercicio con
+  tiempo, sonido y cómo hacerlo; **Ya lo hice** lo registra sin guía; **Otro** lo cambia.
+- **Pausa corta:** si no quieres ejercicios, **Solo caminé** también cuenta.
 - **En 5 min / cerrar el aviso:** lo pospone sin borrar el tiempo que llevas sentado.
 - **Reuniones:** si una app usa el micrófono, espera a que lo suelte. Si alguna lo tiene siempre abierto,
   apaga esa opción en Ajustes.
@@ -33,18 +35,28 @@ limitar el tiempo sentado y hacer fuerza 2 o más días por semana
   no fue significativa ([Frontiers in Nutrition](https://www.frontiersin.org/articles/10.3389/fnut.2025.1708301/full)).
 
 ## Los entrenamientos
-Rotan en este orden: empuje y jalón, carrera suave, piernas y core, jalón y hombro, carrera con cambios, 50/50/50 (en
-5 rondas de 10) y circuito de 11 minutos. Las repeticiones y el orden son criterio propio; se editan en
-`entrenamientos.py`. Se apoyan en:
+Cada uno lleva un ejercicio de cuádriceps, bíceps, glúteo y femoral, tríceps, espalda, pecho u hombro, y abdomen. Son
+2 vueltas de 45 s por ejercicio y 15 s para cambiar, más 1 min de calentamiento. Hay seis combinaciones y una con 6 min
+de trote y 1 vuelta. Los ejercicios se editan en `entrenamientos.py`.
 
-- Con poco tiempo: al menos 4 series semanales por grupo muscular, con empuje, jalón y pierna, y alternando ejercicios
-  ([revisión de 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8449772)).
-- Llegar al fallo no mostró ventaja clara para ganar músculo, por eso se dejan 1 a 3 repeticiones
-  ([metaanálisis de 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9935748)).
-- El circuito copia uno de 11 minutos que, 3 veces por semana durante 6 semanas, subió cerca de 7 % el VO2 pico en
-  personas inactivas; el grupo fue de 9 ([ensayo](https://pmc.ncbi.nlm.nih.gov/articles/PMC8136567)).
-- Correr 5 a 10 min al día se asocia con menor mortalidad; es un estudio observacional
-  ([55,137 adultos](https://pubmed.ncbi.nlm.nih.gov/25082581/)).
+El formato, el orden y las repeticiones son criterio propio, apoyado en:
+
+- **Todo el cuerpo en circuito:** en una revisión de 45 estudios subió la fuerza, la masa muscular y el VO2 máx, con
+  descansos cortos entre ejercicios ([2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8145598)). Con poco tiempo se
+  recomiendan al menos 4 series semanales por grupo ([2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8449772)).
+- **Pierna:** los step-ups fueron los que más activaron el glúteo mayor; desplantes y split squats también quedaron en
+  el nivel más alto ([revisión de 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7039033)).
+- **Bíceps:** el curl concentrado superó a otros siete ejercicios
+  ([ACE, 16 personas](https://www.acefitness.org/prosourcearticle/4933/ace-study-reveals-best-biceps-exercises)).
+- **Tríceps:** push-ups diamante, luego patada y fondos
+  ([ACE, 15 mujeres](https://www.acefitness.org/certifiednewsarticle/3008/ace-study-identifies-best-triceps-exercises/)).
+- **Abdomen:** ninguno de 15 ejercicios activó más el recto abdominal que el crunch
+  ([14 personas](https://minds.wisc.edu/items/13f23340-bc92-4049-9c47-6fcc60df9852)).
+- **Mancuernas ligeras:** sirven para ganar músculo si el esfuerzo es alto
+  ([revisión de 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075)). Llegar al fallo no mostró ventaja clara
+  ([2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9935748)).
+
+La activación muscular (EMG) se mide en un momento y no prueba por sí sola que un ejercicio dé más resultados.
 
 Baja el nivel o salta el día si sigues adolorido. Dolor muscular fuerte que empeora, hinchazón u orina oscura es para
 ir a urgencias.
