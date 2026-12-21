@@ -5,7 +5,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from entrenamientos import GRUPOS, MAX_MINUTOS, NIVELES, catalogo, pausa_corta, siguiente  # noqa: E402
+from entrenamientos import FACTOR_PIERNA, GRUPOS, MAX_MINUTOS, NIVELES, catalogo, pausa_corta, siguiente  # noqa: E402
 from nucleo import Config, Cronometro, Registro  # noqa: E402
 from sistema import nombre_legible  # noqa: E402
 
@@ -69,6 +69,28 @@ class PruebasEntrenamientos(unittest.TestCase):
                     self.assertTrue(any(texto.startswith(x.nombre) for x in grupo), texto)
                 guiados = {f.ejercicio for f in e.fases} - {None}
                 self.assertEqual(guiados, set(range(len(GRUPOS))))
+
+    def test_la_pierna_lleva_al_menos_el_triple_que_el_brazo(self):
+        def total(e, nivel, corta):
+            return e.reps(nivel, corta) * (2 if e.por_lado else 1)
+
+        for nivel in NIVELES:
+            for corta in (True, False):
+                brazo = max(total(e, nivel, corta) for g in ("Bíceps", "Tríceps") for e in GRUPOS[g])
+                bilateral = max(total(e, nivel, corta) for g in ("Bíceps", "Tríceps") for e in GRUPOS[g] if not e.por_lado)
+                for g in ("Cuádriceps", "Glúteo y femoral"):
+                    for e in GRUPOS[g]:
+                        self.assertGreaterEqual(total(e, nivel, corta),
+                                                FACTOR_PIERNA * (brazo if e.por_lado else bilateral), e.nombre)
+
+    def test_marca_por_pierna_y_repite_cuadriceps(self):
+        for nivel, barra, mancuernas in self.equipos():
+            for e in catalogo(nivel, barra, True, mancuernas):
+                for texto in e.ejercicios:
+                    if texto.startswith(("Step", "Desplantes", "Sentadillas búl", "Elevaciones")) or "una pierna" in texto:
+                        self.assertTrue(texto.endswith("por pierna"), texto)
+                if e.id != "carrera":
+                    self.assertIn("2 ×", e.ejercicios[0], (nivel, e.id))
 
     def test_respeta_el_equipo(self):
         for nivel, barra, mancuernas in self.equipos():

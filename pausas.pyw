@@ -74,7 +74,7 @@ class VentanaPausa(tk.Toplevel):
         etiqueta(self, "Levántate", 26, negrita=True).pack(anchor="w")
         etiqueta(self, f"Llevas {minutos} min sentado." if minutos else "Pausa adelantada.",
                  12, TENUE).pack(anchor="w", pady=(0, 14))
-        ancho = int(380 * self.app.escala)
+        ancho = int(440 * self.app.escala)
         tk.Frame(self, bg=FONDO, width=ancho, height=1).pack()
 
         if self.entreno is None:
@@ -90,15 +90,14 @@ class VentanaPausa(tk.Toplevel):
 
         e = self.entreno
         etiqueta(self, e.nombre, 18, ACENTO, True).pack(anchor="w")
-        etiqueta(self, f"{e.minutos} min · " + ("1 vuelta" if e.vueltas == 1 else f"{e.vueltas} vueltas"),
-                 11, TENUE).pack(anchor="w", pady=(0, 6))
+        etiqueta(self, f"{e.minutos} min", 11, TENUE).pack(anchor="w", pady=(0, 6))
         if e.previo:
             etiqueta(self, e.previo, 13, wraplength=ancho, justify="left").pack(anchor="w", pady=1)
         self.lineas = [etiqueta(self, texto, 13, wraplength=ancho, justify="left") for texto in e.ejercicios]
         for linea in self.lineas:
             linea.pack(anchor="w", pady=1)
         self.clave = etiqueta(self, "Elige un peso que cueste al final, pero deja 1 a 3 repeticiones sin hacer. "
-                              "Si es ligero, baja en 3 segundos.", 10, TENUE, wraplength=ancho, justify="left",
+                              "En pierna son más: usa menos peso.", 10, TENUE, wraplength=ancho, justify="left",
                               height=2, anchor="nw")
         self.clave.pack(anchor="w", pady=(8, 0))
         self.reloj = etiqueta(self, "", 14, ACENTO, True)

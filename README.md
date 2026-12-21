@@ -35,9 +35,12 @@ limitar el tiempo sentado y hacer fuerza 2 o más días por semana
   no fue significativa ([Frontiers in Nutrition](https://www.frontiersin.org/articles/10.3389/fnut.2025.1708301/full)).
 
 ## Los entrenamientos
-Cada uno lleva un ejercicio de cuádriceps, bíceps, glúteo y femoral, tríceps, espalda, pecho u hombro, y abdomen. Son
-2 vueltas de 45 s por ejercicio y 15 s para cambiar, más 1 min de calentamiento. Hay seis combinaciones y una con 6 min
-de trote y 1 vuelta. Los ejercicios se editan en `entrenamientos.py`.
+Cada uno lleva un ejercicio de cuádriceps, bíceps, glúteo y femoral, tríceps, espalda, pecho u hombro, y abdomen. La
+pierna lleva el triple de repeticiones que el brazo. Hay seis combinaciones y una con trote.
+
+La guía calcula el tiempo de cada serie según sus repeticiones, con 12 s para cambiar de ejercicio. Todos llevan una
+serie; la segunda se agrega mientras quepa en 15 minutos, empezando por cuádriceps, bíceps, tríceps y abdomen. Los
+ejercicios y ritmos se editan en `entrenamientos.py`.
 
 El formato, el orden y las repeticiones son criterio propio, apoyado en:
 
