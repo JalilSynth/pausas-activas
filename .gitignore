@@ -1,0 +1,4 @@
+config.json
+config.tmp
+registro.csv
+__pycache__/

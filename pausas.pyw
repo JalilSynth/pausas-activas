@@ -1,0 +1,416 @@
+"""Pausas activas: cronómetro que avisa cuándo levantarte y qué ejercicios hacer."""
+from __future__ import annotations
+
+import sys
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox
+
+import sistema
+from entrenamientos import NIVELES, catalogo, pausa_corta, siguiente
+from nucleo import LIMITES, Config, Cronometro, Registro
+
+CARPETA = Path(__file__).resolve().parent
+RUTA_CONFIG = CARPETA / "config.json"
+RUTA_REGISTRO = CARPETA / "registro.csv"
+
+FONDO, PANEL, BORDE = "#14181d", "#1e242b", "#323b45"
+TEXTO, TENUE, ACENTO = "#eef1f4", "#9aa6b2", "#f2b33d"
+FUENTE = "Segoe UI"
+
+
+def mmss(segundos: float) -> str:
+    s = int(segundos + 0.999)
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def boton(padre, texto, comando, principal=False, **kw):
+    b = tk.Button(padre, text=texto, command=comando, relief="flat", bd=0, highlightthickness=0, cursor="hand2", takefocus=0,
+                  font=(FUENTE, 11, "bold" if principal else "normal"), padx=14, pady=8,
+                  bg=ACENTO if principal else PANEL, fg=FONDO if principal else TEXTO,
+                  activebackground="#ffc65c" if principal else BORDE,
+                  activeforeground=FONDO if principal else TEXTO)
+    b.configure(**kw)
+    return b
+
+
+def etiqueta(padre, texto="", tam=11, color=TEXTO, negrita=False, **kw):
+    return tk.Label(padre, text=texto, bg=padre["bg"], fg=color,
+                    font=(FUENTE, tam, "bold" if negrita else "normal"), **kw)
+
+
+class VentanaPausa(tk.Toplevel):
+    """Aviso siempre encima. No toma el teclado, para no comerse lo que estés escribiendo.
+
+    Muestra el entrenamiento del día (con guía de rondas al pulsar Empezar) o una pausa corta.
+    """
+
+    def __init__(self, app: "App", entrenar: bool):
+        super().__init__(app, bg=FONDO, padx=28, pady=24)
+        self.app = app
+        self.abierta = time.monotonic()
+        self.empezo: float | None = None        # cuándo arrancó la guía del entrenamiento
+        self.fase = -1
+        cfg = app.cfg
+        self.opciones = catalogo(cfg.nivel, cfg.barra, cfg.correr)
+        self.entreno = siguiente(self.opciones, app.registro.ultimo_entrenamiento()) if entrenar else None
+        self.corta = pausa_corta(app.registro.del_dia()[0], cfg.barra)
+        self.title("Hora de levantarte")
+        self.attributes("-topmost", True)
+        self.resizable(False, False)
+        self.protocol("WM_DELETE_WINDOW", self.cerrar)
+        self.dibujar()
+        self.update_idletasks()
+        x = (self.winfo_screenwidth() - self.winfo_reqwidth()) // 2
+        y = (self.winfo_screenheight() - self.winfo_reqheight()) // 3
+        self.geometry(f"+{x}+{y}")
+        self.lift()
+
+    def dibujar(self) -> None:
+        for hijo in self.winfo_children():
+            hijo.destroy()
+        minutos = round(self.app.crono.sentado_s / 60)
+        etiqueta(self, "Levántate", 26, negrita=True).pack(anchor="w")
+        etiqueta(self, f"Llevas {minutos} min sentado." if minutos else "Pausa adelantada.",
+                 12, TENUE).pack(anchor="w", pady=(0, 14))
+        ancho = int(380 * self.app.escala)
+        tk.Frame(self, bg=FONDO, width=ancho, height=1).pack()
+
+        if self.entreno is None:
+            etiqueta(self, self.corta, 17, ACENTO, True, wraplength=ancho, justify="left").pack(anchor="w")
+            self.reloj = etiqueta(self, "", 11, TENUE)
+            self.reloj.pack(anchor="w", pady=(12, 12))
+            boton(self, "Hecho", self.terminar, principal=True).pack(fill="x")
+            boton(self, f"En {self.app.cfg.minutos_posponer} min", self.app.posponer).pack(fill="x", pady=(8, 0))
+            self.tick()
+            return
+
+        e = self.entreno
+        etiqueta(self, e.nombre, 18, ACENTO, True).pack(anchor="w")
+        rondas = sum(1 for texto, _ in e.fases if texto.startswith("Ronda"))
+        etiqueta(self, f"{e.minutos} min" + (f" · {rondas} rondas de:" if rondas else ""), 11, TENUE).pack(anchor="w", pady=(0, 6))
+        for texto in e.ejercicios:
+            etiqueta(self, texto, 14, wraplength=ancho, justify="left").pack(anchor="w", pady=2)
+        if rondas:
+            etiqueta(self, "Deja 1 a 3 repeticiones sin hacer. Lo que sobre de la ronda es descanso.",
+                     10, TENUE, wraplength=ancho, justify="left").pack(anchor="w", pady=(6, 0))
+        self.reloj = etiqueta(self, "", 14, ACENTO, True)
+        self.reloj.pack(anchor="w", pady=(12, 12))
+        if self.empezo is None:
+            boton(self, "Empezar", self.empezar, principal=True).pack(fill="x")
+            fila = tk.Frame(self, bg=FONDO)
+            fila.pack(fill="x", pady=(8, 0))
+            for texto, accion in (("Otro", self.otro), ("Pausa corta", self.cambiar_a_corta),
+                                  (f"En {self.app.cfg.minutos_posponer} min", self.app.posponer)):
+                boton(fila, texto, accion).pack(side="left", expand=True, fill="x", padx=2)
+        else:
+            boton(self, "Terminé", self.terminar, principal=True).pack(fill="x")
+        self.tick()
+
+    def cerrar(self) -> None:
+        """La X pospone, salvo a medio entrenamiento: ahí solo minimiza para no perderlo."""
+        if self.empezo is None:
+            self.app.posponer()
+        else:
+            self.iconify()
+
+    def empezar(self) -> None:
+        self.empezo = time.monotonic()
+        self.fase = 0
+        self.dibujar()
+
+    def otro(self) -> None:
+        self.entreno = siguiente(self.opciones, self.entreno.id)
+        self.dibujar()
+
+    def cambiar_a_corta(self) -> None:
+        self.entreno = None
+        self.dibujar()
+
+    def terminar(self) -> None:
+        activo = time.monotonic() - (self.empezo or self.abierta)
+        if self.entreno:
+            self.app.fin_pausa("entrenamiento", activo, self.entreno.id, self.entreno.nombre)
+        else:
+            self.app.fin_pausa("corta", activo, "", self.corta)
+
+    def tick(self) -> None:
+        if self.entreno is None:
+            self.reloj.configure(text=f"De pie: {mmss(time.monotonic() - self.abierta)}")
+            return
+        if self.empezo is None:
+            return
+        transcurrido = time.monotonic() - self.empezo
+        fin = 0
+        for i, (texto, segundos) in enumerate(self.entreno.fases):
+            fin += segundos
+            if transcurrido < fin:
+                self.reloj.configure(text=f"{texto}   {mmss(fin - transcurrido)}")
+                break
+        else:
+            i = len(self.entreno.fases)
+            self.reloj.configure(text="Listo, eso es todo")
+        if i != self.fase:
+            self.fase = i
+            if self.app.cfg.sonido:
+                sistema.sonar()
+
+
+class VentanaAjustes(tk.Toplevel):
+    CAMPOS = (
+        ("minutos_sentado", "Minutos sentado antes de avisar"),
+        ("minutos_posponer", "Minutos al posponer"),
+    )
+
+    def __init__(self, app: "App", bienvenida: bool = False):
+        super().__init__(app, bg=FONDO, padx=26, pady=22)
+        self.app = app
+        self.title("Ajustes")
+        self.resizable(False, False)
+        self.transient(app)
+        etiqueta(self, "Antes de empezar" if bienvenida else "Ajustes", 18, negrita=True).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        self.vars: dict[str, tk.Variable] = {}
+        fila = 1
+        for nombre, texto in self.CAMPOS:
+            etiqueta(self, texto).grid(row=fila, column=0, sticky="w", pady=4, padx=(0, 20))
+            v = self.vars[nombre] = tk.StringVar(value=str(getattr(app.cfg, nombre)))
+            minimo, maximo = LIMITES[nombre]
+            tk.Spinbox(self, from_=minimo, to=maximo, textvariable=v, width=5, justify="center", font=(FUENTE, 12),
+                       bg=PANEL, fg=TEXTO, insertbackground=TEXTO, buttonbackground=BORDE, relief="flat",
+                       highlightthickness=1, highlightbackground=BORDE, highlightcolor=ACENTO).grid(row=fila, column=1, sticky="e")
+            fila += 1
+        etiqueta(self, "Nivel en calistenia").grid(row=fila, column=0, sticky="w", pady=4)
+        v = self.vars["nivel"] = tk.StringVar(value=app.cfg.nivel)
+        menu = tk.OptionMenu(self, v, *NIVELES)
+        menu.configure(bg=PANEL, fg=TEXTO, activebackground=BORDE, activeforeground=TEXTO, relief="flat", bd=0,
+                       highlightthickness=0, font=(FUENTE, 11))
+        menu["menu"].configure(bg=PANEL, fg=TEXTO, font=(FUENTE, 11))
+        menu.grid(row=fila, column=1, sticky="e")
+        fila += 1
+        for nombre, texto, valor in (
+            ("barra", "Tengo dónde hacer pull-ups", app.cfg.barra),
+            ("correr", "Puedo salir a correr", app.cfg.correr),
+            ("sonido", "Avisar con sonido", app.cfg.sonido),
+            ("respetar_reuniones", "Esperar si el micrófono está en uso (reuniones)", app.cfg.respetar_reuniones),
+            ("inicio", "Abrir al iniciar Windows", sistema.inicia_con_windows()),
+        ):
+            v = self.vars[nombre] = tk.BooleanVar(value=valor)
+            tk.Checkbutton(self, text=texto, variable=v, bg=FONDO, fg=TEXTO, selectcolor=PANEL, activebackground=FONDO,
+                           activeforeground=TEXTO, font=(FUENTE, 11), bd=0, highlightthickness=0).grid(
+                row=fila, column=0, columnspan=2, sticky="w", pady=2)
+            fila += 1
+        etiqueta(self, "Un entrenamiento de 15 min o menos al día. En las demás pausas, algo corto.", 10, TENUE,
+                 justify="left", wraplength=int(360 * app.escala)).grid(
+            row=fila, column=0, columnspan=2, sticky="w", pady=(12, 12))
+        boton(self, "Empezar" if bienvenida else "Guardar", self.guardar, principal=True).grid(
+            row=fila + 1, column=0, columnspan=2, sticky="ew")
+        self.update_idletasks()
+        self.geometry(f"+{max(0, app.winfo_x() - 60)}+{max(0, app.winfo_y() - 40)}")
+        self.lift()
+
+    def leer(self) -> Config:
+        # Un campo vacío o inválido conserva el valor que ya estaba guardado.
+        nueva = Config.desde_dict(vars(self.app.cfg))
+        for nombre, v in self.vars.items():
+            if nombre != "inicio":
+                nueva = Config.desde_dict({**vars(nueva), **self._valido(nombre, v.get())})
+        return nueva
+
+    @staticmethod
+    def _valido(nombre: str, valor) -> dict:
+        if isinstance(valor, bool):
+            return {nombre: valor}
+        if nombre == "nivel":
+            return {nombre: valor}
+        return {nombre: int(valor)} if valor.strip().isdecimal() else {}
+
+    def guardar(self) -> None:
+        cfg = self.leer()
+        try:
+            cfg.guardar(RUTA_CONFIG)
+            if self.vars["inicio"].get() != sistema.inicia_con_windows():
+                sistema.poner_inicio_con_windows(self.vars["inicio"].get())
+        except OSError as e:
+            messagebox.showerror("Pausas activas", f"No pude guardar los ajustes:\n{e}", parent=self)
+            return
+        self.app.aplicar(cfg)
+        self.destroy()
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.configure(bg=FONDO, padx=24, pady=20)
+        self.title("Pausas activas")
+        self.resizable(False, False)
+        self.cfg = Config.cargar(RUTA_CONFIG)
+        self.crono = Cronometro(self.cfg)
+        self.registro = Registro(RUTA_REGISTRO)
+        self.pausa: VentanaPausa | None = None
+        self.ajustes: VentanaAjustes | None = None
+        self.app_mic: str | None = None
+        self._ultimo = time.monotonic()
+        self._avisos = 0
+        self._cuenta = 0
+
+        self.escala = self.winfo_fpixels("1i") / 96
+        self.lado = int(230 * self.escala)
+        self.aro = tk.Canvas(self, width=self.lado, height=self.lado, bg=FONDO, highlightthickness=0)
+        self.aro.pack()
+        m, g = 12 * self.escala, 10 * self.escala
+        caja = (m, m, self.lado - m, self.lado - m)
+        self.aro.create_oval(*caja, outline=PANEL, width=g)
+        self.arco = self.aro.create_arc(*caja, start=90, extent=0, style="arc", outline=ACENTO, width=g)
+        c = self.lado / 2
+        self.t_reloj = self.aro.create_text(c, c - 6 * self.escala, fill=TEXTO, font=(FUENTE, 36, "bold"))
+        self.t_estado = self.aro.create_text(c, c + 24 * self.escala, anchor="n", fill=TENUE, font=(FUENTE, 10),
+                                             width=self.lado * 0.64, justify="center")
+
+        self.hoy = etiqueta(self, "", 11, TENUE, justify="center")
+        self.hoy.pack(pady=(12, 14))
+        boton(self, "Entrenar ahora", lambda: self.pausar_ya(True), principal=True).pack(fill="x")
+        boton(self, "Pausa corta ahora", lambda: self.pausar_ya(False)).pack(fill="x", pady=(8, 0))
+        fila = tk.Frame(self, bg=FONDO)
+        fila.pack(fill="x", pady=(8, 0))
+        self.b_detener = boton(fila, "Detener", self.alternar, width=9)
+        self.b_detener.pack(side="left", expand=True, fill="x", padx=(0, 4))
+        boton(fila, "Reiniciar", self.reiniciar, width=9).pack(side="left", expand=True, fill="x", padx=(0, 4))
+        boton(fila, "Ajustes", self.abrir_ajustes, width=9).pack(side="left", expand=True, fill="x")
+
+        self.pintar_hoy()
+        self.pintar()
+        if not RUTA_CONFIG.exists():
+            self.crono.estado = "detenido"      # no corre hasta que cierres los ajustes
+            self.after(200, lambda: self.abrir_ajustes(bienvenida=True))
+        self.after(500, self.tick)
+
+    # ---- ciclo
+    def tick(self) -> None:
+        ahora = time.monotonic()
+        dt, self._ultimo = ahora - self._ultimo, ahora
+        try:
+            self._cuenta += 1
+            if self._cuenta % 10 == 0:          # cada 5 s: leer el registro de Windows es barato, pero no tanto
+                self.app_mic = sistema.app_con_microfono() if self.cfg.respetar_reuniones else None
+            evento = self.crono.avanzar(dt, sistema.bloqueado(), self.app_mic is not None)
+            if evento == "pausa":
+                self.abrir_pausa()
+            if self.pausa:
+                self.pausa.tick()
+                # Repite el sonido al minuto y a los dos minutos por si no lo oíste.
+                if self.pausa.empezo is None and self._avisos < 3 and ahora - self.pausa.abierta >= 60 * self._avisos and not self.app_mic:
+                    self._avisos += 1
+                    if self.cfg.sonido:
+                        sistema.sonar()
+            self.pintar()
+            if self._cuenta % 120 == 0:         # por si cambió el día
+                self.pintar_hoy()
+        finally:
+            self.after(500, self.tick)
+
+    def pintar(self) -> None:
+        c = self.crono
+        esperando = c.estado == "sentado" and c.restante_s <= 0
+        if c.estado == "pausa":
+            reloj, estado = "0:00", "Levántate"
+        elif c.estado == "detenido":
+            reloj, estado = mmss(c.restante_s), "Detenido"
+        elif esperando:
+            reloj, estado = "0:00", (f"Micrófono en uso: {self.app_mic[:16]}" if self.app_mic else "Levántate")
+        else:
+            reloj, estado = mmss(c.restante_s), "para levantarte"
+        fraccion = min(1.0, c.sentado_s / c.limite_s)
+        self.aro.itemconfigure(self.arco, extent=-359.9 * fraccion)
+        self.aro.itemconfigure(self.t_reloj, text=reloj)
+        self.aro.itemconfigure(self.t_estado, text=estado)
+        self.b_detener.configure(text="Seguir" if c.estado == "detenido" else "Detener")
+        titulo = f"{reloj} · Pausas activas"
+        if self.title() != titulo:
+            self.title(titulo)
+
+    def pintar_hoy(self) -> None:
+        pausas, entreno = self.registro.del_dia()
+        self.hoy.configure(text=f"Hoy: {pausas} pausa{'' if pausas == 1 else 's'}\n"
+                                + (f"Entrenamiento hecho: {entreno}" if entreno else "Entrenamiento pendiente"))
+
+    # ---- acciones
+    def abrir_pausa(self, entrenar: bool | None = None) -> None:
+        """Sin indicación, propone el entrenamiento del día mientras siga pendiente."""
+        if self.pausa:
+            return
+        self._avisos = 0
+        self.pausa = VentanaPausa(self, self.registro.del_dia()[1] is None if entrenar is None else entrenar)
+
+    def _cerrar_pausa(self) -> None:
+        if self.pausa:
+            self.pausa.destroy()
+            self.pausa = None
+
+    def fin_pausa(self, tipo: str, activo_s: float, id_: str, detalle: str) -> None:
+        try:
+            self.registro.agregar(tipo, self.crono.sentado_s, activo_s, id_, detalle)
+        except OSError as e:        # p. ej. registro.csv abierto en Excel: se deja la pausa abierta para reintentar
+            messagebox.showerror("Pausas activas",
+                                 f"No pude guardar la pausa. Si tienes registro.csv abierto, ciérralo e intenta otra vez.\n\n{e}",
+                                 parent=self.pausa or self)
+            return
+        self._cerrar_pausa()
+        self.crono.reiniciar()
+        self.pintar_hoy()
+        self.pintar()
+
+    def posponer(self) -> None:
+        self._cerrar_pausa()
+        self.crono.posponer()
+        self.pintar()
+
+    def pausar_ya(self, entrenar: bool) -> None:
+        self.crono.pausar_ya()
+        self.abrir_pausa(entrenar)
+        self.pintar()
+
+    def alternar(self) -> None:
+        self.crono.alternar()
+        self.pintar()
+
+    def reiniciar(self) -> None:
+        self._cerrar_pausa()
+        self.crono.reiniciar()
+        self.pintar()
+
+    def abrir_ajustes(self, bienvenida: bool = False) -> None:
+        if self.ajustes and self.ajustes.winfo_exists():
+            self.ajustes.lift()
+            return
+        self.ajustes = VentanaAjustes(self, bienvenida)
+        self.ajustes.bind("<Destroy>", self._ajustes_cerrados)
+
+    def _ajustes_cerrados(self, evento) -> None:
+        if evento.widget is self.ajustes:
+            self.ajustes = None
+
+    def aplicar(self, cfg: Config) -> None:
+        primera_vez = self.cfg is not cfg and self.crono.estado == "detenido" and self.crono.sentado_s == 0
+        self.cfg = cfg
+        self.crono.configurar(cfg)
+        if primera_vez:
+            self.crono.estado = "sentado"
+        if not cfg.respetar_reuniones:
+            self.app_mic = None
+        self.pintar()
+
+
+def main() -> None:
+    sistema.preparar()
+    if not sistema.unica_instancia():
+        raiz = tk.Tk()
+        raiz.withdraw()
+        messagebox.showinfo("Pausas activas", "El cronómetro ya está abierto. Búscalo en la barra de tareas.")
+        sys.exit(0)
+    App().mainloop()
+
+
+if __name__ == "__main__":
+    main()
