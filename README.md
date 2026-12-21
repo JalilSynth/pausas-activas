@@ -48,3 +48,6 @@ Rotan en este orden: empuje y jalón, carrera suave, piernas y core, jalón y ho
 
 Baja el nivel o salta el día si sigues adolorido. Dolor muscular fuerte que empeora, hinchazón u orina oscura es para
 ir a urgencias.
+
+## Licencia
+[MIT](LICENSE).

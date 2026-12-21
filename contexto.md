@@ -29,4 +29,4 @@ Pensada para nivel intermedio o avanzado en calistenia, con opción de correr y 
 
 ## Estado (21 dic 2026)
 - v1 probada en Linux (lógica y ventanas). Falta la primera prueba en Windows: sonido, bloqueo, micrófono e inicio automático.
-- Repositorio: https://github.com/JalilSynth/pausas-activas
+- Repositorio público: https://github.com/JalilSynth/pausas-activas (licencia MIT). No subir datos personales.
