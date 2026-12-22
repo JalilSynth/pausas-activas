@@ -183,8 +183,10 @@ class PruebasResumen(unittest.TestCase):
         self.repeticiones.ruta.write_text(
             "fecha,hora,tipo,ejercicio,sugeridas,hechas,unidad\n"
             "2026-12-21,18:07,corta,Curl concentrado,5,10,por brazo\n", encoding="utf-8")
-        self.registro.agregar("corta", 1800, 360, "", "Curl concentrado: 10 por brazo", datetime(2026, 12, 21, 18, 7))
-        self.registro.agregar("corta", 1800, 300, "", "Sit-ups: 8", datetime(2026, 12, 21, 17))
+        self.registro.ruta.write_text(
+            "fecha,hora,tipo,minutos_sentado,minutos_activo,id,detalle\n"
+            "2026-12-21,17:00,corta,30,5,,Sit-ups: 8\n"
+            "2026-12-21,18:07,corta,30,6,,Curl concentrado: 10 por brazo\n", encoding="utf-8")
         ahora = datetime(2026, 12, 22, 8)
         pasos = catalogo(Metas(), True, True, True)[0].pasos
         self.repeticiones.agregar(False, [Hecho(pasos[0], 30, 2, (100, 140)), Hecho(pasos[1], 12, 2, (0, 48))], ahora)
