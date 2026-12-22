@@ -149,6 +149,8 @@ class Fase:
     texto: str
     segundos: int
     ejercicio: int | None = None    # posición en `Entrenamiento.pasos`
+    medir: bool = False             # es una serie: se registra cuánto tardas
+    espera: bool = False            # no avanza sola al acabarse el tiempo; la terminas tú
 
 
 @dataclass(frozen=True)
@@ -217,7 +219,7 @@ def _circuito(pasos: list[Paso]) -> list[Fase]:
                 continue
             if fases:
                 fases.append(Fase("Cambia, sigue el marcado", CAMBIO_S, i))
-            fases.append(Fase(f"Serie {vuelta} de {p.series}", p.segundos, i))
+            fases.append(Fase(f"Serie {vuelta} de {p.series}", p.segundos, i, medir=True, espera=True))
     return fases
 
 
@@ -236,7 +238,7 @@ def catalogo(metas: Metas, barra: bool, correr: bool, mancuernas: bool) -> list[
             trote = min(TROTE_MAXIMO_S, (limite - _duracion(pasos)) // 60 * 60)
             lista.append(Entrenamiento(
                 "carrera", "Correr y cuerpo completo", tuple(pasos),
-                (Fase("Camina rápido", CALENTAR_S), Fase("Trota suave y regresa", trote), *_circuito(pasos)),
+                (Fase("Camina rápido", CALENTAR_S), Fase("Trota suave y regresa", trote, espera=True), *_circuito(pasos)),
                 f"Primero: 1 min caminando y {trote // 60} min trotando"))
     return lista
 
@@ -260,3 +262,8 @@ def siguiente(disponibles: list[Entrenamiento], ultimo_id: str | None) -> Entren
 def pausa_corta(numero: int, metas: Metas, barra: bool, mancuernas: bool) -> list[Paso]:
     """Una vuelta de pierna, bíceps, tríceps y abdomen, con menos repeticiones que en el entrenamiento."""
     return _elegir(numero, GRUPOS_PAUSA, metas, barra, mancuernas, corta=True)
+
+
+def circuito_corto(pasos: list[Paso]) -> Entrenamiento:
+    """La pausa corta con la misma guía que un entrenamiento, sin calentamiento."""
+    return Entrenamiento("", "Pausa corta", tuple(pasos), tuple(_circuito(pasos)))

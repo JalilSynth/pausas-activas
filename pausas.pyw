@@ -4,21 +4,25 @@ from __future__ import annotations
 import sys
 import time
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox
 
+import resumen
 import sistema
-from entrenamientos import MAX_REPS, NIVELES, Metas, Paso, catalogo, pausa_corta, siguiente
-from nucleo import LIMITES, Config, Cronometro, Registro, Repeticiones
+from entrenamientos import MAX_REPS, NIVELES, Metas, catalogo, circuito_corto, pausa_corta, siguiente
+from nucleo import LIMITES, Config, Cronometro, Hecho, Registro, Repeticiones
 
 CARPETA = Path(__file__).resolve().parent
 RUTA_CONFIG = CARPETA / "config.json"
 RUTA_REGISTRO = CARPETA / "registro.csv"
 RUTA_REPETICIONES = CARPETA / "repeticiones.csv"
+RUTA_RESUMEN = CARPETA / "mis-ejercicios.md"
 
 FONDO, PANEL, BORDE = "#14181d", "#1e242b", "#323b45"
 TEXTO, TENUE, ACENTO = "#eef1f4", "#9aa6b2", "#f2b33d"
 FUENTE = "Segoe UI"
+SERIE_MINIMA_S, SERIE_MAXIMA_S = 3, 600
 
 
 def mmss(segundos: float) -> str:
@@ -48,29 +52,34 @@ def numero(padre, variable, minimo: int, maximo: int):
 
 
 class VentanaPausa(tk.Toplevel):
-    """Aviso siempre encima. No toma el teclado, para no comerse lo que estés escribiendo.
+    """Aviso siempre encima. No toma el teclado al abrirse, para no comerse lo que estés escribiendo.
 
-    Muestra el entrenamiento del día (con guía de tiempos al pulsar Empezar) o una pausa corta.
-    En ambos casos anotas cuántas repeticiones hiciste, y eso corrige la siguiente sugerencia.
+    Muestra el entrenamiento del día o una pausa corta. La guía mide cada ejercicio: tú marcas cuándo lo terminas.
+    Al final anotas cuántas repeticiones hiciste, y eso corrige la siguiente sugerencia.
     """
 
     def __init__(self, app: "App", entrenar: bool):
         super().__init__(app, bg=FONDO, padx=28, pady=24)
         self.app = app
         self.abierta = time.monotonic()
-        self.empezo: float | None = None        # cuándo arrancó la guía del entrenamiento
-        self.fase = -1
+        self.empezo: float | None = None        # cuándo arrancó la guía
+        self.activo: float | None = None        # segundos de actividad, al pasar a anotar
+        self.fase = 0
+        self.fase_inicio = 0.0
+        self.sono_limite = False
+        self.tiempos: dict[int, list[int]] = {}     # posición del ejercicio -> segundos de cada serie medida
+        self.anotado: list[tk.StringVar] = []
         cfg = app.cfg
-        self.activo: float | None = None        # segundos de actividad, al terminar el entrenamiento
-        self.anotado: list[tuple[Paso, tk.StringVar]] = []
         metas = Metas(cfg.nivel, app.repeticiones.marcas())
         self.opciones = catalogo(metas, cfg.barra, cfg.correr, cfg.mancuernas)
-        self.entreno = siguiente(self.opciones, app.registro.ultimo_entrenamiento()) if entrenar else None
-        self.corta = pausa_corta(app.registro.del_dia()[0], metas, cfg.barra, cfg.mancuernas)
+        self.corta = circuito_corto(pausa_corta(app.registro.del_dia()[0], metas, cfg.barra, cfg.mancuernas))
+        self.sesion = siguiente(self.opciones, app.registro.ultimo_entrenamiento()) if entrenar else self.corta
+        self.ancho = int(460 * app.escala)
         self.title("Hora de levantarte")
         self.attributes("-topmost", True)
         self.resizable(False, False)
         self.protocol("WM_DELETE_WINDOW", self.cerrar)
+        self.bind("<space>", self.espacio)
         self.dibujar()
         self.update_idletasks()
         x = (self.winfo_screenwidth() - self.winfo_reqwidth()) // 2
@@ -78,6 +87,15 @@ class VentanaPausa(tk.Toplevel):
         self.geometry(f"+{x}+{y}")
         self.lift()
 
+    @property
+    def es_corta(self) -> bool:
+        return self.sesion is self.corta
+
+    @property
+    def en_curso(self) -> bool:
+        return self.empezo is not None or self.activo is not None
+
+    # ---- vistas
     def dibujar(self) -> None:
         for hijo in self.winfo_children():
             hijo.destroy()
@@ -85,68 +103,88 @@ class VentanaPausa(tk.Toplevel):
         etiqueta(self, "Levántate", 26, negrita=True).pack(anchor="w")
         etiqueta(self, f"Llevas {minutos} min sentado." if minutos else "Pausa adelantada.",
                  12, TENUE).pack(anchor="w", pady=(0, 14))
-        ancho = int(440 * self.app.escala)
-        tk.Frame(self, bg=FONDO, width=ancho, height=1).pack()
-
-        if self.entreno is None:
-            etiqueta(self, "Una vuelta, sin llegar al límite. Si haces otra cantidad, corrígela.",
-                     11, TENUE).pack(anchor="w", pady=(0, 6))
-            self.campos(self.corta, 14)
-            self.reloj = etiqueta(self, "", 11, TENUE)
-            self.reloj.pack(anchor="w", pady=(12, 12))
-            boton(self, "Hecho", self.terminar, principal=True).pack(fill="x")
-            self.fila(("Solo caminé", self.caminata), (f"En {self.app.cfg.minutos_posponer} min", self.app.posponer))
-            self.tick()
-            return
-
+        tk.Frame(self, bg=FONDO, width=self.ancho, height=1).pack()
         if self.activo is not None:
-            etiqueta(self, "¿Cuántas hiciste?", 18, ACENTO, True).pack(anchor="w")
-            etiqueta(self, "En cada serie. Lo que anotes será la próxima sugerencia; pon 0 si no lo hiciste.",
-                     11, TENUE, wraplength=ancho, justify="left").pack(anchor="w", pady=(0, 6))
-            self.campos(self.entreno.pasos, 13)
-            boton(self, "Guardar", self.guardar, principal=True).pack(fill="x", pady=(14, 0))
-            return
-
-        e = self.entreno
-        etiqueta(self, e.nombre, 18, ACENTO, True).pack(anchor="w")
-        etiqueta(self, f"{e.minutos} min", 11, TENUE).pack(anchor="w", pady=(0, 6))
-        if e.previo:
-            etiqueta(self, e.previo, 13, wraplength=ancho, justify="left").pack(anchor="w", pady=1)
-        self.lineas = [etiqueta(self, p.texto, 13, wraplength=ancho, justify="left") for p in e.pasos]
-        for linea in self.lineas:
-            linea.pack(anchor="w", pady=1)
-        self.clave = etiqueta(self, "Elige un peso que cueste al final, pero deja 1 a 3 repeticiones sin hacer. "
-                              "En pierna son más: usa menos peso.", 10, TENUE, wraplength=ancho, justify="left",
-                              height=2, anchor="nw")
-        self.clave.pack(anchor="w", pady=(8, 0))
-        self.reloj = etiqueta(self, "", 14, ACENTO, True)
-        self.reloj.pack(anchor="w", pady=(8, 10))
-        if self.empezo is None:
-            boton(self, "Empezar con guía", self.empezar, principal=True).pack(fill="x")
-            self.fila(("Ya lo hice", self.terminar), ("Otro", self.otro))
-            self.fila(("Pausa corta", self.cambiar_a_corta), (f"En {self.app.cfg.minutos_posponer} min", self.app.posponer))
+            self.vista_anotar()
+        elif self.empezo is not None:
+            self.vista_guia()
+        elif self.es_corta:
+            self.vista_corta()
         else:
-            boton(self, "Terminé", self.terminar, principal=True).pack(fill="x")
-            self.marcar_fase()
+            self.vista_entrenamiento()
+
+    def parrafo(self, texto: str, tam: int = 11, color: str = TENUE, **kw) -> tk.Label:
+        e = etiqueta(self, texto, tam, color, wraplength=self.ancho, justify="left", **kw)
+        e.pack(anchor="w", pady=(0, 6))
+        return e
+
+    def vista_corta(self) -> None:
+        self.parrafo("Una vuelta, sin llegar al límite. Si haces otra cantidad, corrígela.")
+        self.campos(14)
+        self.reloj = etiqueta(self, "", 11, TENUE)
+        self.reloj.pack(anchor="w", pady=(12, 12))
+        boton(self, "Empezar con tiempo", self.empezar, principal=True).pack(fill="x")
+        self.fila(("Ya lo hice", self.ya_lo_hice), ("Solo caminé", self.caminata),
+                  (f"En {self.app.cfg.minutos_posponer} min", self.app.posponer))
         self.tick()
 
-    def campos(self, pasos, tam: int) -> None:
-        """Un renglón por ejercicio con la cantidad sugerida ya puesta."""
+    def vista_entrenamiento(self) -> None:
+        self.titulo_y_lista()
+        self.parrafo("Elige un peso que cueste al final, pero deja 1 a 3 repeticiones sin hacer. "
+                     "En pierna son más: usa menos peso.", 10).pack_configure(pady=(8, 10))
+        boton(self, "Empezar con tiempo", self.empezar, principal=True).pack(fill="x")
+        self.fila(("Ya lo hice", self.ya_lo_hice), ("Otro", self.otro))
+        self.fila(("Pausa corta", self.cambiar_a_corta), (f"En {self.app.cfg.minutos_posponer} min", self.app.posponer))
+
+    def vista_guia(self) -> None:
+        self.titulo_y_lista()
+        self.clave = etiqueta(self, "", 10, TENUE, wraplength=self.ancho, justify="left", height=2, anchor="nw")
+        self.clave.pack(anchor="w", pady=(8, 0))
+        self.reloj = etiqueta(self, "", 16, ACENTO, True)
+        self.reloj.pack(anchor="w", pady=(8, 0))
+        self.total = etiqueta(self, "", 10, TENUE)
+        self.total.pack(anchor="w", pady=(0, 10))
+        self.b_siguiente = boton(self, "", self.avanzar, principal=True)
+        self.b_siguiente.pack(fill="x")
+        self.fila(("Terminar aquí", self.anotar),)
+        self.marcar_fase()
+        self.tick()
+
+    def vista_anotar(self) -> None:
+        etiqueta(self, "¿Cuántas hiciste?", 18, ACENTO, True).pack(anchor="w")
+        self.parrafo("En cada serie. Lo que anotes será la próxima sugerencia; pon 0 si no lo hiciste.")
+        self.campos(13)
+        boton(self, "Guardar", self.guardar, principal=True).pack(fill="x", pady=(14, 0))
+
+    def titulo_y_lista(self) -> None:
+        s = self.sesion
+        etiqueta(self, s.nombre, 18, ACENTO, True).pack(anchor="w")
+        self.parrafo(f"{s.minutos} min")
+        if s.previo:
+            etiqueta(self, s.previo, 13, wraplength=self.ancho, justify="left").pack(anchor="w", pady=1)
+        self.lineas = [etiqueta(self, p.texto, 13, wraplength=self.ancho, justify="left") for p in s.pasos]
+        for linea in self.lineas:
+            linea.pack(anchor="w", pady=1)
+
+    def campos(self, tam: int) -> None:
+        """Un renglón por ejercicio, con la cantidad ya puesta y el tiempo si se midió."""
         marco = tk.Frame(self, bg=FONDO)
         marco.pack(fill="x")
         marco.columnconfigure(0, weight=1)
+        previos = [v.get() for v in self.anotado]
         self.anotado = []
-        for i, p in enumerate(pasos):
-            v = tk.StringVar(value=str(p.reps))
-            etiqueta(marco, p.nombre, tam, wraplength=int(270 * self.app.escala), justify="left").grid(
+        for i, p in enumerate(self.sesion.pasos):
+            v = tk.StringVar(value=previos[i] if previos else str(p.reps))
+            if self.empezo is not None and not self.alcanzado(i):
+                v.set("0")          # terminó antes de llegar a este ejercicio
+            etiqueta(marco, p.nombre, tam, wraplength=int(255 * self.app.escala), justify="left").grid(
                 row=i, column=0, sticky="w", pady=3)
             numero(marco, v, 0, MAX_REPS).grid(row=i, column=1, padx=(8, 8))
-            etiqueta(marco, p.unidad, 11, TENUE, width=10, anchor="w").grid(row=i, column=2, sticky="w")
-            self.anotado.append((p, v))
-
-    def hechas(self) -> list[tuple[Paso, int]]:
-        """Lo anotado. Un campo vacío o inválido cuenta como la cantidad sugerida."""
-        return [(p, min(MAX_REPS, int(v.get())) if v.get().strip().isdecimal() else p.reps) for p, v in self.anotado]
+            etiqueta(marco, p.unidad, 11, TENUE).grid(row=i, column=2, sticky="w")
+            if i in self.tiempos:
+                etiqueta(marco, " + ".join(f"{t} s" if t else "sin dato" for t in self.tiempos[i]), 11, ACENTO).grid(
+                    row=i, column=3, sticky="e", padx=(8, 0))
+            self.anotado.append(v)
 
     def fila(self, *botones) -> None:
         marco = tk.Frame(self, bg=FONDO)
@@ -155,78 +193,122 @@ class VentanaPausa(tk.Toplevel):
             marco.columnconfigure(i, weight=1, uniform="botones")
             boton(marco, texto, accion).grid(row=0, column=i, sticky="ew", padx=(8 if i else 0, 0))
 
-    def marcar_fase(self) -> None:
-        """Resalta el ejercicio actual (o el que sigue, durante el cambio) y muestra cómo hacerlo."""
-        fases = self.entreno.fases
-        actual = fases[self.fase].ejercicio if self.fase < len(fases) else None
-        for i, linea in enumerate(self.lineas):
-            linea.configure(fg=ACENTO if i == actual else TEXTO)
-        self.clave.configure(text="" if actual is None else self.entreno.pasos[actual].clave)
-
-    @property
-    def en_curso(self) -> bool:
-        return self.empezo is not None or self.activo is not None
-
-    def cerrar(self) -> None:
-        """La X pospone, salvo con un entrenamiento empezado o por anotar: ahí solo minimiza para no perderlo."""
-        if not self.en_curso:
-            self.app.posponer()
-        else:
-            self.iconify()
-
+    # ---- guía
     def empezar(self) -> None:
-        self.empezo = time.monotonic()
+        self.empezo = self.fase_inicio = time.monotonic()
         self.fase = 0
         self.dibujar()
+        self.focus_force()      # para poder avanzar con la barra espaciadora
+
+    def espacio(self, _evento=None) -> None:
+        if self.empezo is not None and self.activo is None:
+            self.avanzar()
+
+    def alcanzado(self, ejercicio: int) -> bool:
+        return any(f.ejercicio == ejercicio and f.medir for f in self.sesion.fases[:self.fase + 1])
+
+    def avanzar(self) -> None:
+        """Pasa a la siguiente fase. Si la actual era un ejercicio, guarda cuánto tardó."""
+        ahora = time.monotonic()
+        fase = self.sesion.fases[self.fase]
+        if fase.medir:
+            segundos = round(ahora - self.fase_inicio)
+            # Fuera de este rango fue un clic por error o se quedó corriendo: mejor sin dato que uno falso.
+            self.tiempos.setdefault(fase.ejercicio, []).append(
+                segundos if SERIE_MINIMA_S <= segundos <= SERIE_MAXIMA_S else 0)
+        self.fase += 1
+        self.fase_inicio = ahora
+        self.sono_limite = False
+        if self.fase >= len(self.sesion.fases):
+            self.anotar()
+        else:
+            self.marcar_fase()
+
+    def marcar_fase(self) -> None:
+        """Resalta el ejercicio actual (o el que sigue, durante el cambio) y muestra cómo hacerlo."""
+        fase = self.sesion.fases[self.fase]
+        for i, linea in enumerate(self.lineas):
+            linea.configure(fg=ACENTO if i == fase.ejercicio else TEXTO)
+        self.clave.configure(text="" if fase.ejercicio is None else self.sesion.pasos[fase.ejercicio].clave)
+        if fase.medir:
+            texto = "Terminé" if self.fase == len(self.sesion.fases) - 1 else "Listo, siguiente"
+        else:
+            texto = "Ya regresé" if fase.espera else "Empezar ya"
+        self.b_siguiente.configure(text=texto + "  (espacio)")
+
+    def tick(self) -> None:
+        ahora = time.monotonic()
+        if self.activo is not None:
+            return
+        if self.empezo is None:
+            if self.es_corta:
+                self.reloj.configure(text=f"De pie: {mmss(ahora - self.abierta)}")
+            return
+        fase = self.sesion.fases[self.fase]
+        resta = fase.segundos - (ahora - self.fase_inicio)
+        if resta <= 0 and not fase.espera:
+            self.avanzar()
+            self.sonar()
+            fase = self.sesion.fases[self.fase]
+            resta = fase.segundos
+        elif resta <= 0 and not self.sono_limite:
+            self.sono_limite = True
+            self.sonar()
+        self.reloj.configure(text=f"{fase.texto}   {mmss(resta) if resta > 0 else '+' + mmss(-resta)}")
+        self.total.configure(text=f"Van {mmss(ahora - self.empezo)} de {self.sesion.minutos} min")
+
+    def sonar(self) -> None:
+        if self.app.cfg.sonido:
+            sistema.sonar()
+
+    # ---- acciones
+    def cerrar(self) -> None:
+        """La X pospone, salvo con algo empezado o por anotar: ahí solo minimiza para no perderlo."""
+        if self.en_curso:
+            self.iconify()
+        else:
+            self.app.posponer()
 
     def otro(self) -> None:
-        self.entreno = siguiente(self.opciones, self.entreno.id)
+        self.sesion = siguiente(self.opciones, self.sesion.id)
         self.dibujar()
 
     def cambiar_a_corta(self) -> None:
-        self.entreno = None
+        self.sesion = self.corta
         self.dibujar()
 
     def caminata(self) -> None:
         self.app.fin_pausa("corta", time.monotonic() - self.abierta, "", "Caminata", [])
 
-    def terminar(self) -> None:
-        activo = time.monotonic() - (self.empezo or self.abierta)
-        if self.entreno:
-            self.activo = activo
-            self.dibujar()
+    def ya_lo_hice(self) -> None:
+        if self.es_corta:
+            self.activo = time.monotonic() - self.abierta
+            self.guardar()
         else:
-            hechas = self.hechas()
-            self.app.fin_pausa("corta", activo, "", self.resumen(hechas), hechas)
+            self.anotar()
+
+    def anotar(self) -> None:
+        self.activo = time.monotonic() - (self.empezo or self.abierta)
+        self.dibujar()
+
+    def hechos(self) -> list[Hecho]:
+        """Lo anotado. Un campo vacío o inválido cuenta como la cantidad sugerida."""
+        lista = []
+        for i, (p, v) in enumerate(zip(self.sesion.pasos, self.anotado)):
+            texto = v.get().strip()
+            tiempos = self.tiempos.get(i, [])
+            lista.append(Hecho(p, min(MAX_REPS, int(texto)) if texto.isdecimal() else p.reps,
+                               p.series if self.empezo is None else max(1, len(tiempos)),
+                               tuple(tiempos)))
+        return lista
 
     def guardar(self) -> None:
-        self.app.fin_pausa("entrenamiento", self.activo, self.entreno.id, self.entreno.nombre, self.hechas())
-
-    @staticmethod
-    def resumen(hechas: list[tuple[Paso, int]]) -> str:
-        return ", ".join(f"{p.nombre}: {n} {p.unidad}".rstrip() for p, n in hechas)
-
-    def tick(self) -> None:
-        if self.entreno is None:
-            self.reloj.configure(text=f"De pie: {mmss(time.monotonic() - self.abierta)}")
-            return
-        if self.empezo is None or self.activo is not None:
-            return
-        transcurrido = time.monotonic() - self.empezo
-        fin = 0
-        for i, fase in enumerate(self.entreno.fases):
-            fin += fase.segundos
-            if transcurrido < fin:
-                self.reloj.configure(text=f"{fase.texto}   {mmss(fin - transcurrido)}")
-                break
+        hechos = self.hechos()
+        if self.es_corta:
+            detalle = ", ".join(f"{h.paso.nombre}: {h.reps} {h.paso.unidad}".rstrip() for h in hechos)
+            self.app.fin_pausa("corta", self.activo, "", detalle, hechos)
         else:
-            i = len(self.entreno.fases)
-            self.reloj.configure(text="Listo, eso es todo")
-        if i != self.fase:
-            self.fase = i
-            self.marcar_fase()
-            if self.app.cfg.sonido:
-                sistema.sonar()
+            self.app.fin_pausa("entrenamiento", self.activo, self.sesion.id, self.sesion.nombre, hechos)
 
 
 class VentanaAjustes(tk.Toplevel):
@@ -351,6 +433,10 @@ class App(tk.Tk):
         boton(fila, "Reiniciar", self.reiniciar, width=9).pack(side="left", expand=True, fill="x", padx=(0, 4))
         boton(fila, "Ajustes", self.abrir_ajustes, width=9).pack(side="left", expand=True, fill="x")
 
+        self.b_copiar = boton(self, "Copiar resumen para una IA", self.copiar_resumen)
+        self.b_copiar.pack(fill="x", pady=(8, 0))
+
+        self.escribir_resumen()
         self.pintar_hoy()
         self.pintar()
         if not RUTA_CONFIG.exists():
@@ -421,11 +507,12 @@ class App(tk.Tk):
             self.pausa = None
 
     def fin_pausa(self, tipo: str, activo_s: float, id_: str, detalle: str,
-                  hechas: list[tuple[Paso, int]]) -> None:
+                  hechos: list[Hecho]) -> None:
+        ahora = datetime.now()      # la misma hora en los dos archivos, para poder cruzarlos
         try:
-            if hechas:
-                self.repeticiones.agregar(tipo == "corta", hechas)
-            self.registro.agregar(tipo, self.crono.sentado_s, activo_s, id_, detalle)
+            if hechos:
+                self.repeticiones.agregar(tipo == "corta", hechos, ahora)
+            self.registro.agregar(tipo, self.crono.sentado_s, activo_s, id_, detalle, ahora)
         except OSError as e:        # p. ej. un CSV abierto en Excel: se deja la pausa abierta para reintentar
             messagebox.showerror("Pausas activas",
                                  f"No pude guardar la pausa. Si tienes registro.csv o repeticiones.csv abierto, ciérralo e intenta otra vez.\n\n{e}",
@@ -433,8 +520,23 @@ class App(tk.Tk):
             return
         self._cerrar_pausa()
         self.crono.reiniciar()
+        self.escribir_resumen()
         self.pintar_hoy()
         self.pintar()
+
+    def escribir_resumen(self) -> str:
+        texto = resumen.generar(self.cfg, self.registro, self.repeticiones)
+        try:
+            resumen.escribir(RUTA_RESUMEN, texto)
+        except OSError:     # sale de los CSV: si otro programa lo tiene abierto, se escribe en la próxima pausa
+            pass
+        return texto
+
+    def copiar_resumen(self) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(self.escribir_resumen())
+        self.b_copiar.configure(text="Copiado, pégalo en tu IA")
+        self.after(2500, lambda: self.b_copiar.configure(text="Copiar resumen para una IA"))
 
     def posponer(self) -> None:
         self._cerrar_pausa()
@@ -474,6 +576,7 @@ class App(tk.Tk):
             self.crono.estado = "sentado"
         if not cfg.respetar_reuniones:
             self.app_mic = None
+        self.escribir_resumen()
         self.pintar()
 
 

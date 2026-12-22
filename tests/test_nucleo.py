@@ -5,8 +5,9 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from entrenamientos import FACTOR_PIERNA, GRUPOS, MAX_MINUTOS, MAX_REPS, NIVELES, Metas, catalogo, pausa_corta, siguiente  # noqa: E402
-from nucleo import Config, Cronometro, Registro, Repeticiones  # noqa: E402
+from entrenamientos import FACTOR_PIERNA, GRUPOS, MAX_MINUTOS, MAX_REPS, NIVELES, Metas, catalogo, circuito_corto, pausa_corta, siguiente  # noqa: E402
+from nucleo import Config, Cronometro, Hecho, Registro, Repeticiones  # noqa: E402
+import resumen  # noqa: E402
 from sistema import nombre_legible  # noqa: E402
 
 
@@ -127,8 +128,8 @@ class PruebasMetas(unittest.TestCase):
             r = Repeticiones(Path(d) / "repeticiones.csv")
             self.assertEqual(r.marcas(), {})
             pasos = catalogo(Metas(), True, True, True)[0].pasos
-            r.agregar(False, [(p, p.reps + 5) for p in pasos])
-            r.agregar(False, [(pasos[0], 20), (pasos[1], 0)])       # 0 = no lo hizo
+            r.agregar(False, [Hecho(p, p.reps + 5) for p in pasos])
+            r.agregar(False, [Hecho(pasos[0], 20), Hecho(pasos[1], 0)])       # 0 = no lo hizo
             nuevos = catalogo(Metas("intermedio", r.marcas()), True, True, True)[0].pasos
             self.assertEqual(nuevos[0].reps, 20)
             self.assertEqual([p.reps for p in nuevos[1:]], [p.reps + 5 for p in pasos[1:]])
@@ -153,9 +154,49 @@ class PruebasMetas(unittest.TestCase):
                         self.assertEqual(e.pasos[0].grupo, "Cuádriceps")
                         self.assertTrue(all(f.segundos > 0 for f in e.fases))
 
+    def test_solo_las_series_se_miden_y_esperan_a_que_termines(self):
+        for e in [*catalogo(Metas(), True, True, True), circuito_corto(pausa_corta(0, Metas(), True, True))]:
+            medidas = [f for f in e.fases if f.medir]
+            self.assertEqual(len(medidas), sum(p.series for p in e.pasos))
+            self.assertTrue(all(f.espera for f in medidas))
+            self.assertTrue(e.fases[-1].medir)
+
     def test_nombres_unicos(self):
         nombres = [e.nombre for g in GRUPOS.values() for e in g]
         self.assertEqual(len(nombres), len(set(nombres)))
+
+
+class PruebasResumen(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.registro = Registro(Path(tmp.name) / "registro.csv")
+        self.repeticiones = Repeticiones(Path(tmp.name) / "repeticiones.csv")
+
+    def generar(self):
+        return resumen.generar(Config(), self.registro, self.repeticiones, datetime(2026, 12, 22, 9))
+
+    def test_vacio(self):
+        self.assertIn("Todavía no hay repeticiones anotadas", self.generar())
+
+    def test_archivo_anterior_conserva_filas_y_se_resume(self):
+        self.repeticiones.ruta.write_text(
+            "fecha,hora,tipo,ejercicio,sugeridas,hechas,unidad\n"
+            "2026-12-21,18:07,corta,Curl concentrado,5,10,por brazo\n", encoding="utf-8")
+        self.registro.agregar("corta", 1800, 360, "", "Curl concentrado: 10 por brazo", datetime(2026, 12, 21, 18, 7))
+        self.registro.agregar("corta", 1800, 300, "", "Sit-ups: 8", datetime(2026, 12, 21, 17))
+        ahora = datetime(2026, 12, 22, 8)
+        pasos = catalogo(Metas(), True, True, True)[0].pasos
+        self.repeticiones.agregar(False, [Hecho(pasos[0], 30, 2, (100, 140)), Hecho(pasos[1], 12, 2, (0, 48))], ahora)
+        self.registro.agregar("entrenamiento", 1800, 840, "completo_1", "Cuerpo completo 1", ahora)
+        self.assertEqual(self.repeticiones.marcas()["Curl concentrado", True], 10)
+        texto = self.generar()
+        self.assertIn("Curl concentrado: 10 por brazo (sugeridas 5) · tiempo: sin dato", texto)
+        self.assertIn("Step-ups con mancuernas: 2 × 30 por pierna (sugeridas 24) · tiempo: 100 s + 140 s, promedio 120 s (2.0 s por rep)", texto)
+        self.assertIn("Curl concentrado: 2 × 12 por brazo (sugeridas 8) · tiempo: 48 s (2.0 s por rep)", texto)
+        self.assertIn("Repeticiones sin anotar. La app sugirió: Sit-ups: 8", texto)
+        self.assertIn("| 2026-12-22 | 1 | 0 | 14 | 120 | 48 |", texto)      # 30 y 12 por 2 lados y 2 series
+        self.assertIn("| 2026-12-21 | 0 | 2 | 11 | - | 20 |", texto)
 
 
 class PruebasArchivos(unittest.TestCase):

@@ -3,3 +3,5 @@ config.tmp
 registro.csv
 __pycache__/
 repeticiones.csv
+mis-ejercicios.md
+*.tmp

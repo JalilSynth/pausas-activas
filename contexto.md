@@ -12,9 +12,10 @@ Pensada para nivel intermedio o avanzado en calistenia.
 - `pausas.pyw`: ventanas (principal, aviso, ajustes).
 - `entrenamientos.py`: ejercicios por grupo muscular, rotación y pausas cortas.
 - `nucleo.py`: cronómetro, configuración y registro CSV. Sin interfaz.
+- `resumen.py`: genera `mis-ejercicios.md`, el resumen personal para una IA. No es este archivo.
 - `sistema.py`: Windows (bloqueo, micrófono en uso, sonido, inicio automático, instancia única).
 - `tests/test_nucleo.py`: `python tests/test_nucleo.py`.
-- `config.json`, `registro.csv` y `repeticiones.csv` se crean al usarlo; son datos personales, no van a un repo.
+- `config.json`, `registro.csv`, `repeticiones.csv` y `mis-ejercicios.md` se crean al usarlo; son datos personales, no van a un repo.
 
 ## Decisiones
 - 30 min: ver evidencia en `README.md`.
@@ -26,6 +27,8 @@ Pensada para nivel intermedio o avanzado en calistenia.
   y la segunda serie solo se agrega si cabe.
 - Lo que se anota de cada ejercicio es su siguiente sugerencia, hacia arriba o hacia abajo, sin progresión automática. El
   entrenamiento y la pausa corta se corrigen por separado; si uno no tiene dato, se calcula del otro (`Metas`).
+- El tiempo de cada serie es real: la guía no avanza sola en los ejercicios, la persona marca cuándo termina. Lo que no se
+  midió, o salió de 3 s a 10 min, queda sin dato; nunca se usa el tiempo planeado.
 - Equipo opcional: mancuernas, barra y salir a correr. Sin él, cada grupo conserva al menos un ejercicio.
 - El aviso no aparece con el micrófono en uso, para no interrumpir reuniones.
 
@@ -34,5 +37,5 @@ Pensada para nivel intermedio o avanzado en calistenia.
 - Nunca agregar a Claude como contributor ni coautor en GitHub.
 
 ## Estado (21 dic 2026)
-- v2.2: cuerpo completo con mancuernas y repeticiones que se corrigen con lo anotado. Abre y registra en Windows; falta confirmar sonido, bloqueo, micrófono e inicio automático.
+- v2.3: repeticiones que se corrigen con lo anotado, tiempo por ejercicio y resumen para una IA. Abre y registra en Windows; falta confirmar sonido, bloqueo, micrófono e inicio automático.
 - Repositorio público: https://github.com/JalilSynth/pausas-activas (licencia MIT). No subir datos personales.

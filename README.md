@@ -13,8 +13,10 @@ pierna, bíceps, tríceps y abdomen.
 
 Minimízala: el tiempo restante se ve en la barra de tareas. Cerrarla apaga el cronómetro.
 
-- **Entrenamiento del día:** sale en cada aviso hasta que lo hagas. **Empezar con guía** marca cada ejercicio con
-  tiempo, sonido y cómo hacerlo; **Ya lo hice** lo registra sin guía; **Otro** lo cambia.
+- **Entrenamiento del día:** sale en cada aviso hasta que lo hagas. **Otro** lo cambia y **Ya lo hice** lo
+  registra sin medir tiempos.
+- **Empezar con tiempo:** te guía ejercicio por ejercicio. Pulsa **Listo, siguiente** o la barra espaciadora al terminar
+  cada uno y se guarda cuánto tardaste. Si te pasas del tiempo previsto, suena y sigue contando.
 - **Repeticiones:** la app sugiere una cantidad y tú corriges la que hiciste. Esa será la siguiente sugerencia de ese
   ejercicio. Un 0 significa que no lo hiciste y no cambia nada.
 - **Pausa corta:** si no quieres ejercicios, **Solo caminé** también cuenta.
@@ -22,7 +24,9 @@ Minimízala: el tiempo restante se ve en la barra de tareas. Cerrarla apaga el c
 - **Reuniones:** si una app usa el micrófono, espera a que lo suelte. Si alguna lo tiene siempre abierto,
   apaga esa opción en Ajustes.
 - **Ausencias:** con la PC bloqueada (Win+L) o suspendida 5 minutos o más, vuelve a empezar.
-- **Historial:** `registro.csv` (pausas) y `repeticiones.csv` (cuántas hiciste), en tu carpeta. Nada sale de tu PC.
+- **Resumen para una IA:** `mis-ejercicios.md` se actualiza solo con tu progreso, tiempos e historial. El botón **Copiar
+  resumen para una IA** lo deja listo para pegar en cualquier chat.
+- **Historial:** `registro.csv` (pausas) y `repeticiones.csv` (cuántas hiciste y en cuánto tiempo), en tu carpeta. Nada sale de tu PC.
 
 ## Por qué 30 minutos
 No hay un límite oficial: la OMS dice que falta evidencia para fijar un umbral o una frecuencia de pausas, y pide
